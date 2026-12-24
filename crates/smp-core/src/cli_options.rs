@@ -1,4 +1,4 @@
-use crate::LoopMode;
+use crate::{LoopMode, source_from_uri};
 
 #[derive(Debug)]
 pub struct CliOptions {
@@ -29,7 +29,7 @@ impl CliOptions {
             let arg = args[i].as_str();
 
             if !arg.starts_with("--") {
-                options.sources.push(arg.to_string());
+                options.sources.push(source_from_uri(arg));
                 i += 1;
                 continue;
             }
@@ -42,7 +42,7 @@ impl CliOptions {
                 "--album" => {
                     i = match read_value(&args, i) {
                         Some((value, consumed_at)) => {
-                            options.sources.push(value);
+                            options.sources.push(source_from_uri(&value));
                             consumed_at + 1
                         }
                         None => i + 1,

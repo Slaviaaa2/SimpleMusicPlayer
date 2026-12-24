@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use smp_core::{APP_ID, APP_NAME};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use url::Url;
 use vlc::{EventType, Instance, Media, MediaPlayer, MediaPlayerAudioEx};
@@ -23,6 +24,10 @@ impl PlaybackController {
     pub fn new() -> Result<(Self, UnboundedReceiver<PlaybackEvent>), String> {
         let instance = Instance::with_args(Some(vec!["--no-video".to_string(), "--quiet".to_string()]))
             .ok_or_else(|| "Could not initialize LibVLC.".to_string())?;
+        // What volume mixers show for the audio stream; otherwise it is "VLC".
+        let version = env!("CARGO_PKG_VERSION");
+        instance.set_user_agent(APP_NAME, &format!("SimpleMusicPlayer/{version}"));
+        instance.set_app_id(APP_ID, version, APP_ID);
         let media_player =
             MediaPlayer::new(&instance).ok_or_else(|| "Could not create a LibVLC media player.".to_string())?;
 

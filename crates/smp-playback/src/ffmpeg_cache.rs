@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use smp_core::{build_failure_details, media_file_types};
 
 use crate::external_process::{ExternalProcessRunner, RunError};
-use crate::paths::{app_base_directory, is_usable_file, try_delete};
+use crate::paths::{cache_directory, is_usable_file, try_delete};
 use crate::tool_path_resolver;
 
 #[derive(Debug)]
@@ -43,7 +43,7 @@ impl FfmpegAudioCache {
     pub fn new() -> Self {
         Self {
             ffmpeg_path: tool_path_resolver::resolve_executable_path("ffmpeg"),
-            cache_directory: app_base_directory().join("cache").join("transcoded"),
+            cache_directory: cache_directory().join("transcoded"),
             process_runner: ExternalProcessRunner::new(),
             transcoded_paths: Mutex::new(HashMap::new()),
             transcode_locks: Mutex::new(HashMap::new()),

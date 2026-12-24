@@ -14,9 +14,7 @@ pub struct DiscordPresenceService {
 
 impl DiscordPresenceService {
     pub fn new() -> Self {
-        let mut client = DiscordIpcClient::new(APPLICATION_ID);
-        let client = client.connect().ok().map(|_| client);
-        Self { client }
+        Self { client: connect() }
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -32,10 +30,6 @@ impl DiscordPresenceService {
         position: Duration,
         duration: Duration,
     ) {
-        let Some(client) = self.client.as_mut() else {
-            return;
-        };
-
         let queue_label = if item.is_album_source { "Album" } else { "Queue" };
         let state = if is_playing {
             format!("{queue_label} {}/{}", current_index + 1, total_count)
@@ -55,7 +49,17 @@ impl DiscordPresenceService {
             payload = payload.timestamps(timestamps);
         }
 
-        let _ = client.set_activity(payload);
+        // Discord may have been started or restarted since the last update.
+        let sent = self
+            .client
+            .as_mut()
+            .is_some_and(|client| client.set_activity(payload.clone()).is_ok());
+        if !sent {
+            self.client = connect();
+            if let Some(client) = self.client.as_mut() {
+                let _ = client.set_activity(payload);
+            }
+        }
     }
 
     pub fn clear(&mut self) {
@@ -63,6 +67,11 @@ impl DiscordPresenceService {
             let _ = client.clear_activity();
         }
     }
+}
+
+fn connect() -> Option<DiscordIpcClient> {
+    let mut client = DiscordIpcClient::new(APPLICATION_ID);
+    client.connect().ok().map(|_| client)
 }
 
 impl Default for DiscordPresenceService {

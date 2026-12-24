@@ -12,7 +12,7 @@ use smp_core::build_failure_details;
 
 use crate::external_process::{ExternalProcessRunner, RunError};
 use crate::js_runtime_resolver::{self, JavaScriptRuntimeSelection};
-use crate::paths::{app_base_directory, is_usable_file, try_delete, try_delete_directory};
+use crate::paths::{cache_directory, is_usable_file, try_delete, try_delete_directory};
 use crate::tool_path_resolver;
 
 const DOWNLOAD_FILE_PREFIX: &str = "audio";
@@ -111,7 +111,7 @@ impl YtDlpAudioCache {
             download_locks: Mutex::new(HashMap::new()),
             update_lock: tokio::sync::Mutex::new(()),
             process_runner: ExternalProcessRunner::new(),
-            cache_directory: app_base_directory().join("cache").join("yt-dlp"),
+            cache_directory: cache_directory().join("yt-dlp"),
         }
     }
 

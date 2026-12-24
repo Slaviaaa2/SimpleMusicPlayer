@@ -1,8 +1,32 @@
 use std::path::{Path, PathBuf};
 
-/// The directory the running executable lives in -- the Rust analogue of
-/// .NET's `AppContext.BaseDirectory`, used to locate `tools/` and `cache/`.
-pub(crate) fn app_base_directory() -> PathBuf {
+const DATA_DIRECTORY_NAME: &str = "SimpleMusicPlayer";
+
+/// Windows ships as a self-contained folder, so the cache lives next to the
+/// executable. Elsewhere the executable sits in a shared `bin` directory and
+/// the cache belongs in the platform's cache location.
+pub(crate) fn cache_directory() -> PathBuf {
+    if cfg!(windows) {
+        return app_base_directory().join("cache");
+    }
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(DATA_DIRECTORY_NAME)
+}
+
+/// Where tools managed by the app or its installer are looked up, in order.
+pub(crate) fn tool_directories() -> Vec<PathBuf> {
+    let mut directories = vec![app_base_directory().join("tools")];
+    if !cfg!(windows)
+        && let Some(data) = dirs::data_local_dir()
+    {
+        directories.push(data.join(DATA_DIRECTORY_NAME).join("tools"));
+    }
+    directories
+}
+
+/// The directory the running executable lives in.
+fn app_base_directory() -> PathBuf {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))

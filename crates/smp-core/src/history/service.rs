@@ -43,8 +43,7 @@ impl PlaybackHistoryService {
 
     pub fn remove_album(&mut self, album_path: &str) -> bool {
         let before = self.albums.len();
-        self.albums
-            .retain(|entry| !entry.album_path.eq_ignore_ascii_case(album_path));
+        self.albums.retain(|entry| !same_source(&entry.album_path, album_path));
         let removed = self.albums.len() != before;
         if removed {
             self.save();
@@ -55,7 +54,7 @@ impl PlaybackHistoryService {
     pub fn remove_track(&mut self, source_path: &str) -> bool {
         let before = self.tracks.len();
         self.tracks
-            .retain(|entry| !entry.source_path.eq_ignore_ascii_case(source_path));
+            .retain(|entry| !same_source(&entry.source_path, source_path));
         let removed = self.tracks.len() != before;
         if removed {
             self.save();
@@ -89,7 +88,7 @@ impl PlaybackHistoryService {
         };
 
         upsert(&mut self.albums, entry, |a, b| {
-            a.album_path.eq_ignore_ascii_case(&b.album_path)
+            same_source(&a.album_path, &b.album_path)
         });
         self.save();
     }
@@ -109,7 +108,7 @@ impl PlaybackHistoryService {
         };
 
         upsert(&mut self.tracks, entry, |a, b| {
-            a.source_path.eq_ignore_ascii_case(&b.source_path)
+            same_source(&a.source_path, &b.source_path)
         });
         self.save();
     }
@@ -119,6 +118,17 @@ impl PlaybackHistoryService {
             albums: self.albums.clone(),
             tracks: self.tracks.clone(),
         });
+    }
+}
+
+/// URLs are case-sensitive (YouTube ids differ only by case), and so are file
+/// names outside Windows.
+fn same_source(a: &str, b: &str) -> bool {
+    let is_url = a.starts_with("http://") || a.starts_with("https://");
+    if cfg!(windows) && !is_url {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
     }
 }
 
@@ -163,12 +173,22 @@ mod tests {
     }
 
     #[test]
-    fn remove_album_deletes_matching_path_case_insensitively() {
+    fn local_paths_follow_the_platforms_case_rules() {
         let mut service = PlaybackHistoryService::with_store(temp_store());
         service.record_album("D:\\Music\\A", 5, None);
 
-        assert!(service.remove_album("d:\\music\\a"));
+        assert_eq!(service.remove_album("d:\\music\\a"), cfg!(windows));
+        assert_eq!(service.remove_album("D:\\Music\\A"), !cfg!(windows));
         assert!(service.albums().is_empty());
+    }
+
+    #[test]
+    fn urls_differing_only_by_case_are_distinct_tracks() {
+        let mut service = PlaybackHistoryService::with_store(temp_store());
+        service.record_track(&PlaybackItem::from_url("https://youtu.be/aBc", None));
+        service.record_track(&PlaybackItem::from_url("https://youtu.be/AbC", None));
+
+        assert_eq!(service.tracks().len(), 2);
     }
 
     #[test]

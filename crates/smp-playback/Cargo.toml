@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 smp-core = { path = "../smp-core" }
+dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 url.workspace = true
@@ -15,3 +16,6 @@ hex.workspace = true
 uuid.workspace = true
 # Pinned: later revisions change the API and the Windows build script.
 vlc-rs = { git = "https://code.videolan.org/videolan/vlc-rs.git", rev = "12a22eb8a436242dcbf951fc8286b5880e662dd0" }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["process"] }

@@ -13,7 +13,7 @@ smp-playback = { path = "../smp-playback" }
 smp-discord = { path = "../smp-discord" }
 smp-setup = { path = "../smp-setup" }
 slint = { version = "1.19", features = ["raw-window-handle-06"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
 tokio-util.workspace = true
 rfd = "0.18"
 
@@ -31,6 +31,15 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# 0.10 shares zbus 5 with Slint; 0.11 would pull in a second copy.
+mpris-server = "0.10"
+raw-window-handle = "0.6"
+rustix = { workspace = true, features = ["event", "pipe"] }
+url.workspace = true
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [build-dependencies]
 slint-build = "1.19"

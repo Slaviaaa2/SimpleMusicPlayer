@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::paths::app_base_directory;
+use crate::paths::tool_directories;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolResolutionSource {
@@ -20,8 +20,8 @@ pub fn resolve_executable_path(tool_name: &str) -> Option<PathBuf> {
     resolve_tool(tool_name).executable_path
 }
 
-/// Mirrors ToolPathResolver.cs: looks under `tools/<name>/` and `tools/` next
-/// to the running executable before falling back to PATH.
+/// Looks under `<name>/` and directly inside each managed tool directory
+/// before falling back to PATH.
 pub fn resolve_tool(tool_name: &str) -> ToolResolution {
     let mut searched_paths = Vec::new();
 
@@ -56,18 +56,15 @@ fn enumerate_executable_names(tool_name: &str) -> Vec<String> {
 }
 
 fn enumerate_local_tool_paths(tool_name: &str) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {
-    let base = app_base_directory();
+    let names = enumerate_executable_names(tool_name);
     let tool_name = tool_name.to_string();
-    enumerate_executable_names(&tool_name)
-        .into_iter()
-        .flat_map(move |name| {
-            [
-                base.join("tools").join(&tool_name).join(&name),
-                base.join("tools").join(&name),
-            ]
-            .into_iter()
+    tool_directories().into_iter().flat_map(move |directory| {
+        names
+            .iter()
+            .flat_map(|name| [directory.join(&tool_name).join(name), directory.join(name)])
             .map(|path| (path, ToolResolutionSource::Bundled))
-        })
+            .collect::<Vec<_>>()
+    })
 }
 
 fn enumerate_path_tool_paths(tool_name: &str) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {

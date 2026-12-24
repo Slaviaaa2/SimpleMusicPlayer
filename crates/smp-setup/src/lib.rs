@@ -251,6 +251,6 @@ pub fn run_setup(_redownload_tools: bool, _display_version: &str) -> SetupRunRes
 pub fn run_uninstall(_options: UninstallOptions) -> SetupRunResult {
     SetupRunResult {
         success: false,
-        message: "Uninstall is only available on Windows.".to_string(),
+        message: "--uninstall is only available on Windows. On Linux, run `install.sh --uninstall`.".to_string(),
     }
 }

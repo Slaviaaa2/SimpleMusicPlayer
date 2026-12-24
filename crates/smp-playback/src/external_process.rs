@@ -66,6 +66,10 @@ impl ExternalProcessRunner {
             command.creation_flags(CREATE_NO_WINDOW);
         }
 
+        // Its own process group, so cancellation can reach the grandchildren.
+        #[cfg(unix)]
+        command.process_group(0);
+
         let mut child = command.spawn().map_err(RunError::Io)?;
         let pid = child.id();
 
@@ -107,8 +111,7 @@ impl ExternalProcessRunner {
     }
 }
 
-/// Best-effort tree-kill, matching `Process.Kill(entireProcessTree: true)` in
-/// ExternalProcessRunner.cs -- important because yt-dlp spawns ffmpeg as a
+/// Best-effort tree-kill, important because yt-dlp spawns ffmpeg as a
 /// child process, which would otherwise be orphaned on cancellation.
 #[cfg(windows)]
 fn kill_tree(pid: u32) {
@@ -119,39 +122,66 @@ fn kill_tree(pid: u32) {
         .status();
 }
 
-#[cfg(not(windows))]
-fn kill_tree(_pid: u32) {
-    // Non-Windows child processes aren't spawned into their own process
-    // group, so there is no portable tree-kill here; `child.kill()` still
-    // terminates the direct child.
+#[cfg(unix)]
+fn kill_tree(pid: u32) {
+    if let Some(group) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[cfg(windows)]
+    const SHELL: [&str; 2] = ["cmd", "/C"];
+    #[cfg(unix)]
+    const SHELL: [&str; 2] = ["sh", "-c"];
+
     #[tokio::test]
     async fn captures_stdout_and_exit_code() {
-        let runner = ExternalProcessRunner::new();
-        let cancellation = CancellationToken::new();
-        let result = runner
-            .run("cmd", ["/C", "echo hello"], None, &cancellation)
+        let result = ExternalProcessRunner::new()
+            .run(SHELL[0], [SHELL[1], "echo hello"], None, &CancellationToken::new())
             .await
             .expect("process should run");
 
         assert_eq!(result.exit_code, 0);
-        assert!(result.stdout.trim().eq_ignore_ascii_case("hello"));
+        assert_eq!(result.stdout.trim(), "hello");
     }
 
-    #[cfg(windows)]
     #[tokio::test]
     async fn cancellation_stops_a_long_running_process() {
-        let runner = ExternalProcessRunner::new();
+        let script = if cfg!(windows) {
+            "ping -n 30 127.0.0.1"
+        } else {
+            "sleep 30"
+        };
         let cancellation = CancellationToken::new();
         cancellation.cancel();
 
-        let result = runner.run("cmd", ["/C", "timeout /T 30"], None, &cancellation).await;
+        let result = ExternalProcessRunner::new()
+            .run(SHELL[0], [SHELL[1], script], None, &cancellation)
+            .await;
 
         assert!(matches!(result, Err(RunError::Cancelled)));
+    }
+
+    /// yt-dlp runs ffmpeg as a child. If that survived, it would keep the
+    /// output pipes open and `run` would not return until it finished.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellation_also_stops_grandchildren() {
+        let cancellation = CancellationToken::new();
+        let canceller = cancellation.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            canceller.cancel();
+        });
+
+        let runner = ExternalProcessRunner::new();
+        let run = runner.run("sh", ["-c", "sleep 30 & wait"], None, &cancellation);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), run).await;
+
+        assert!(matches!(result, Ok(Err(RunError::Cancelled))));
     }
 }
