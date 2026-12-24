@@ -43,8 +43,8 @@ async fn main() {
 
     println!("Playback path resolved to: {playback_path}");
 
-    let (mut controller, mut events) = PlaybackController::new().expect("failed to initialize LibVLC");
-    let started = controller.play(&playback_path);
+    let (mut controller, mut events) = PlaybackController::new(|_| {}).expect("failed to initialize LibVLC");
+    let started = controller.play(&playback_path, false, Duration::ZERO);
     println!("play() returned: {started}");
     assert!(started, "LibVLC failed to start playback");
 

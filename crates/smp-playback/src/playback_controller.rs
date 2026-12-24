@@ -1,9 +1,12 @@
+use std::ffi::CString;
 use std::time::Duration;
 
 use smp_core::{APP_ID, APP_NAME};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use url::Url;
-use vlc::{EventType, Instance, Media, MediaPlayer, MediaPlayerAudioEx};
+use vlc::{EventType, Instance, Media, MediaPlayer, MediaPlayerAudioEx, MediaPlayerVideoEx};
+
+use crate::video_output::{VideoFrame, VideoOutput};
 
 /// Forwarded from libvlc's internal event thread; the receiver is expected to
 /// marshal these onto the UI thread (mirrors `Dispatcher.UIThread.Post` around
@@ -18,12 +21,21 @@ pub struct PlaybackController {
     instance: Instance,
     media_player: MediaPlayer,
     current_media: Option<Media>,
+    /// Where playback began, for as long as LibVLC doesn't report a time.
+    start_position: Duration,
+    /// Declared after the player, which has to go first.
+    _video_output: Box<VideoOutput>,
 }
 
 impl PlaybackController {
-    pub fn new() -> Result<(Self, UnboundedReceiver<PlaybackEvent>), String> {
-        let instance = Instance::with_args(Some(vec!["--no-video".to_string(), "--quiet".to_string()]))
-            .ok_or_else(|| "Could not initialize LibVLC.".to_string())?;
+    /// `on_frame` receives the pictures of media played with video, on a
+    /// LibVLC thread.
+    pub fn new(
+        on_frame: impl Fn(VideoFrame) + Send + Sync + 'static,
+    ) -> Result<(Self, UnboundedReceiver<PlaybackEvent>), String> {
+        let options = ["--quiet", "--no-video-title-show"].map(str::to_string);
+        let instance =
+            Instance::with_args(Some(options.to_vec())).ok_or_else(|| "Could not initialize LibVLC.".to_string())?;
         // What volume mixers show for the audio stream; otherwise it is "VLC".
         let version = env!("CARGO_PKG_VERSION");
         instance.set_user_agent(APP_NAME, &format!("SimpleMusicPlayer/{version}"));
@@ -33,12 +45,15 @@ impl PlaybackController {
 
         let (sender, receiver) = unbounded_channel();
         attach_events(&media_player, sender);
+        let video_output = VideoOutput::attach(&media_player, on_frame);
 
         Ok((
             Self {
                 instance,
                 media_player,
                 current_media: None,
+                start_position: Duration::ZERO,
+                _video_output: video_output,
             },
             receiver,
         ))
@@ -57,19 +72,31 @@ impl PlaybackController {
         self.media_player
             .get_time()
             .filter(|ms| *ms > 0)
-            .map(|ms| Duration::from_millis(ms as u64))
-            .unwrap_or_default()
+            .map_or(self.start_position, |ms| Duration::from_millis(ms as u64))
     }
 
     pub fn set_position(&mut self, position: Duration) {
         let millis = i64::try_from(position.as_millis()).unwrap_or(i64::MAX).max(0);
+        self.start_position = Duration::ZERO;
         self.media_player.set_time(millis);
     }
 
-    pub fn play(&mut self, source_path: &str) -> bool {
+    pub fn play(&mut self, source_path: &str, with_video: bool, start_position: Duration) -> bool {
         let Some(media) = create_media(&self.instance, source_path) else {
             return false;
         };
+
+        if with_video {
+            // Pictures end up in main memory anyway, so the GPU decoders only
+            // add a round trip and more ways to fail.
+            add_option(&media, ":avcodec-hw=none");
+        } else {
+            add_option(&media, ":no-video");
+        }
+        if !start_position.is_zero() {
+            add_option(&media, &format!(":start-time={:.3}", start_position.as_secs_f64()));
+        }
+        self.start_position = start_position;
 
         self.media_player.set_media(&media);
         self.current_media = Some(media);
@@ -79,6 +106,11 @@ impl PlaybackController {
             self.current_media = None;
         }
         started
+    }
+
+    /// Stops decoding pictures while the sound carries on.
+    pub fn disable_video(&mut self) {
+        self.media_player.set_video_track(-1);
     }
 
     /// 0-200; libvlc software-amplifies anything above 100. Fails silently
@@ -101,6 +133,7 @@ impl PlaybackController {
 
     pub fn stop(&mut self, clear_media: bool) {
         self.media_player.stop();
+        self.start_position = Duration::ZERO;
         if clear_media {
             self.current_media = None;
         }
@@ -127,6 +160,11 @@ fn attach_events(media_player: &MediaPlayer, sender: UnboundedSender<PlaybackEve
         .attach(EventType::MediaPlayerEncounteredError, move |_, _| {
             let _ = sender.send(PlaybackEvent::Failed("LibVLC could not decode this media.".to_string()));
         });
+}
+
+fn add_option(media: &Media, option: &str) {
+    let option = CString::new(option).expect("options contain no NUL");
+    unsafe { vlc_sys::libvlc_media_add_option(media.raw(), option.as_ptr()) };
 }
 
 fn create_media(instance: &Instance, source_path: &str) -> Option<Media> {

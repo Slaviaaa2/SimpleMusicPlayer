@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use smp_core::PlaybackSourceKind;
+use smp_core::{PlaybackSourceKind, media_file_types};
 use smp_playback::{FfmpegAudioCache, FfmpegCacheError, YtDlpAudioCache, YtDlpError};
 use tokio_util::sync::CancellationToken;
 
@@ -30,6 +30,8 @@ pub struct SourceMetadata {
 
 pub struct ResolvedPlayback {
     pub playback_path: String,
+    /// The path leads to a video whose picture should be shown.
+    pub has_video: bool,
     /// What the site says about a URL source.
     pub metadata: Option<SourceMetadata>,
     pub queue_info_override: Option<String>,
@@ -39,6 +41,9 @@ pub struct TrackResolveRequest {
     pub item_path: String,
     pub item_kind: PlaybackSourceKind,
     pub is_url_source: bool,
+    /// Play a video directly if it is at hand. One that still has to be
+    /// downloaded doesn't delay the sound.
+    pub prefer_video: bool,
     pub current_index: usize,
     pub queue_len: usize,
 }
@@ -58,6 +63,7 @@ pub async fn resolve_playback_path(
         item_path,
         item_kind,
         is_url_source,
+        prefer_video,
         current_index,
         queue_len,
     } = request;
@@ -92,6 +98,20 @@ pub async fn resolve_playback_path(
             )
         };
 
+        let metadata = Some(SourceMetadata {
+            title: cached.title,
+            artist: cached.artist,
+            thumbnail_url: cached.thumbnail_url,
+        });
+        if prefer_video && let Some(video) = ytdlp.cached_video(&item_path) {
+            return Ok(ResolvedPlayback {
+                playback_path: video,
+                has_video: true,
+                metadata,
+                queue_info_override: Some(queue_info),
+            });
+        }
+
         let interim_status = if ffmpeg.requires_transcode(&cached.file_path) {
             if cached.was_cached {
                 "Preparing cached audio for playback..."
@@ -112,12 +132,18 @@ pub async fn resolve_playback_path(
 
         return Ok(ResolvedPlayback {
             playback_path,
-            metadata: Some(SourceMetadata {
-                title: cached.title,
-                artist: cached.artist,
-                thumbnail_url: cached.thumbnail_url,
-            }),
+            has_video: false,
+            metadata,
             queue_info_override: Some(queue_info),
+        });
+    }
+
+    if prefer_video && media_file_types::is_video(&item_path) {
+        return Ok(ResolvedPlayback {
+            playback_path: item_path,
+            has_video: true,
+            metadata: None,
+            queue_info_override: None,
         });
     }
 
@@ -140,6 +166,7 @@ pub async fn resolve_playback_path(
 
     Ok(ResolvedPlayback {
         playback_path,
+        has_video: false,
         metadata: None,
         queue_info_override: None,
     })

@@ -49,7 +49,7 @@ pub(crate) fn try_delete_directory(path: &Path) {
 
 /// The cache's subdirectories. Only these are measured and cleared, never the
 /// directory around them.
-const CACHE_SECTIONS: [&str; 2] = ["yt-dlp", "transcoded"];
+const CACHE_SECTIONS: [&str; 3] = ["yt-dlp", "transcoded", "artwork"];
 
 pub fn cache_size() -> u64 {
     fn size_of(directory: &Path) -> u64 {

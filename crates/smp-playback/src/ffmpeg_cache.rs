@@ -165,7 +165,7 @@ fn build_transcode_arguments(source_path: &str, output_path: &Path) -> Vec<Strin
     ]
 }
 
-fn build_source_cache_key(source_path: &str) -> std::io::Result<String> {
+pub(crate) fn build_source_cache_key(source_path: &str) -> std::io::Result<String> {
     let metadata = std::fs::metadata(source_path)?;
     let modified_nanos = metadata
         .modified()
@@ -177,7 +177,7 @@ fn build_source_cache_key(source_path: &str) -> std::io::Result<String> {
     Ok(hex::encode(Sha256::digest(fingerprint.as_bytes())))
 }
 
-fn move_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn move_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
     try_delete(destination);
     std::fs::rename(source, destination)
 }

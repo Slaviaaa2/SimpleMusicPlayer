@@ -17,6 +17,11 @@ use crate::tool_path_resolver;
 use crate::youtube_mix::{YouTubeMix, youtube_video_id};
 
 const DOWNLOAD_FILE_PREFIX: &str = "audio";
+const VIDEO_FILE_PREFIX: &str = "video";
+const WORK_DIRECTORY_PREFIX: &str = "work-";
+const VIDEO_WORK_DIRECTORY_PREFIX: &str = "video-work-";
+/// Up to 720p, in the formats that are cheapest to decode.
+const VIDEO_FORMAT_ORDER: &str = "res:720,vcodec:h264,acodec:m4a";
 const METADATA_FILE_NAME: &str = "entry.json";
 /// Enough to find new tracks behind the overlap; one request takes seconds.
 const MIX_FETCH_LENGTH: usize = 50;
@@ -261,20 +266,14 @@ impl YtDlpAudioCache {
         let cache_key = build_url_cache_key(&normalized_url);
         let entry_directory = self.cache_directory.join(&cache_key);
 
-        let lock = {
-            let mut locks = self.download_locks.lock().unwrap();
-            locks
-                .entry(cache_key.clone())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
+        let lock = self.download_lock(cache_key);
         let _guard = lock.lock().await;
 
         std::fs::create_dir_all(&entry_directory).map_err(|err| YtDlpError::Message(err.to_string()))?;
-        cleanup_stale_work_directories(&entry_directory);
+        cleanup_stale_work_directories(&entry_directory, WORK_DIRECTORY_PREFIX);
 
         let metadata_path = entry_directory.join(METADATA_FILE_NAME);
-        if let Some(cached_file_path) = find_downloaded_file(&entry_directory) {
+        if let Some(cached_file_path) = find_downloaded_file(&entry_directory, DOWNLOAD_FILE_PREFIX) {
             let entry = read_metadata(&metadata_path).unwrap_or_else(|| CachedAudioEntry {
                 title: normalized_url.clone(),
                 url: normalized_url,
@@ -357,6 +356,89 @@ impl YtDlpAudioCache {
         ))
     }
 
+    /// The video behind a URL if it was downloaded before.
+    pub fn cached_video(&self, source_url: &str) -> Option<String> {
+        let normalized_url = normalize_url(source_url).ok()?;
+        let entry_directory = self.cache_directory.join(build_url_cache_key(&normalized_url));
+        find_downloaded_file(&entry_directory, VIDEO_FILE_PREFIX)
+    }
+
+    /// Downloads the video, sound included, next to the cached audio.
+    pub async fn get_or_download_video(
+        &self,
+        source_url: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<String, YtDlpError> {
+        let normalized_url = normalize_url(source_url)?;
+        let cache_key = build_url_cache_key(&normalized_url);
+        let entry_directory = self.cache_directory.join(&cache_key);
+
+        // Separate from the audio's lock, so a slow video never holds up the sound.
+        let lock = self.download_lock(format!("{cache_key}-{VIDEO_FILE_PREFIX}"));
+        let _guard = lock.lock().await;
+        if let Some(cached) = find_downloaded_file(&entry_directory, VIDEO_FILE_PREFIX) {
+            return Ok(cached);
+        }
+
+        std::fs::create_dir_all(&entry_directory).map_err(|err| YtDlpError::Message(err.to_string()))?;
+        cleanup_stale_work_directories(&entry_directory, VIDEO_WORK_DIRECTORY_PREFIX);
+        let work_directory = create_work_directory(&entry_directory, VIDEO_WORK_DIRECTORY_PREFIX)?;
+        let outcome = self
+            .run_video_download(&normalized_url, &work_directory, cancellation)
+            .await;
+        let video = outcome.and_then(|result| {
+            find_downloaded_file(&work_directory, VIDEO_FILE_PREFIX)
+                .filter(|_| result.exit_code == 0)
+                .and_then(|file| commit_downloaded_file(&file, &entry_directory, VIDEO_FILE_PREFIX).ok())
+                .ok_or_else(|| self.build_failure_message(&normalized_url, &result.stderr, &result.stdout, None))
+        });
+        try_delete_directory(&work_directory);
+        video
+    }
+
+    async fn run_video_download(
+        &self,
+        normalized_url: &str,
+        output_directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<YtDlpProcessResult, YtDlpError> {
+        let mut args = vec![
+            "--no-playlist".to_string(),
+            "--no-progress".to_string(),
+            "--format-sort".to_string(),
+            VIDEO_FORMAT_ORDER.to_string(),
+            "--output".to_string(),
+            output_directory
+                .join(format!("{VIDEO_FILE_PREFIX}.%(ext)s"))
+                .to_string_lossy()
+                .to_string(),
+            "--format".to_string(),
+        ];
+        // Better qualities come as separate streams, which only ffmpeg can join.
+        if let Some(ffmpeg_path) = &self.ffmpeg_path {
+            args.push("bv*+ba/b[vcodec!=none]".to_string());
+            args.push("--merge-output-format".to_string());
+            args.push("mkv".to_string());
+            args.push("--ffmpeg-location".to_string());
+            args.push(ffmpeg_path.to_string_lossy().to_string());
+        } else {
+            args.push("b[vcodec!=none]".to_string());
+        }
+
+        self.add_common_network_arguments(&mut args, normalized_url);
+        args.push(normalized_url.to_string());
+
+        self.run_ytdlp(args, cancellation).await
+    }
+
+    fn download_lock(&self, key: String) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.download_locks.lock().unwrap();
+        locks
+            .entry(key)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
     async fn get_metadata(
         &self,
         normalized_url: &str,
@@ -426,7 +508,7 @@ impl YtDlpAudioCache {
         entry_directory: &Path,
         cancellation: &CancellationToken,
     ) -> Result<DownloadAttempt, YtDlpError> {
-        let work_directory = create_work_directory(entry_directory)?;
+        let work_directory = create_work_directory(entry_directory, WORK_DIRECTORY_PREFIX)?;
 
         let outcome = self.run_download(normalized_url, &work_directory, cancellation).await;
         let attempt = outcome.map(|result| {
@@ -437,17 +519,19 @@ impl YtDlpAudioCache {
                 };
             }
 
-            match find_downloaded_file(&work_directory) {
-                Some(downloaded_file) => match commit_downloaded_file(&downloaded_file, entry_directory) {
-                    Ok(committed) => DownloadAttempt {
-                        result,
-                        file_path: Some(committed),
-                    },
-                    Err(_) => DownloadAttempt {
-                        result,
-                        file_path: None,
-                    },
-                },
+            match find_downloaded_file(&work_directory, DOWNLOAD_FILE_PREFIX) {
+                Some(downloaded_file) => {
+                    match commit_downloaded_file(&downloaded_file, entry_directory, DOWNLOAD_FILE_PREFIX) {
+                        Ok(committed) => DownloadAttempt {
+                            result,
+                            file_path: Some(committed),
+                        },
+                        Err(_) => DownloadAttempt {
+                            result,
+                            file_path: None,
+                        },
+                    }
+                }
                 None => DownloadAttempt {
                     result,
                     file_path: None,
@@ -617,9 +701,9 @@ fn build_url_cache_key(source_url: &str) -> String {
     hex::encode(Sha256::digest(source_url.as_bytes()))
 }
 
-fn find_downloaded_file(entry_directory: &Path) -> Option<String> {
+fn find_downloaded_file(entry_directory: &Path, prefix: &str) -> Option<String> {
     let entries = std::fs::read_dir(entry_directory).ok()?;
-    let prefix = format!("{DOWNLOAD_FILE_PREFIX}.");
+    let prefix = format!("{prefix}.");
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -647,19 +731,19 @@ fn find_downloaded_file(entry_directory: &Path) -> Option<String> {
     None
 }
 
-fn create_work_directory(entry_directory: &Path) -> Result<PathBuf, YtDlpError> {
-    let work_directory = entry_directory.join(format!("work-{}", uuid::Uuid::new_v4().simple()));
+fn create_work_directory(entry_directory: &Path, prefix: &str) -> Result<PathBuf, YtDlpError> {
+    let work_directory = entry_directory.join(format!("{prefix}{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&work_directory).map_err(|err| YtDlpError::Message(err.to_string()))?;
     Ok(work_directory)
 }
 
-fn commit_downloaded_file(downloaded_file_path: &str, entry_directory: &Path) -> std::io::Result<String> {
+fn commit_downloaded_file(downloaded_file_path: &str, entry_directory: &Path, prefix: &str) -> std::io::Result<String> {
     let extension = Path::new(downloaded_file_path)
         .extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| format!(".{ext}"))
         .unwrap_or_default();
-    let target_path = entry_directory.join(format!("{DOWNLOAD_FILE_PREFIX}{extension}"));
+    let target_path = entry_directory.join(format!("{prefix}{extension}"));
     try_delete(&target_path);
     std::fs::rename(downloaded_file_path, &target_path)?;
     Ok(target_path.to_string_lossy().to_string())
@@ -707,8 +791,8 @@ fn parse_artist(value: &serde_json::Value) -> Option<String> {
 }
 
 /// YouTube serves thumbnails at a fixed address, which covers entries that
-/// were cached before thumbnails were recorded.
-fn youtube_thumbnail_url(source_url: &str) -> Option<String> {
+/// were cached before thumbnails were recorded, and those not fetched yet.
+pub fn youtube_thumbnail_url(source_url: &str) -> Option<String> {
     youtube_video_id(source_url).map(|id| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
@@ -817,7 +901,7 @@ fn cleanup_downloaded_files(entry_directory: &Path, id: Option<&str>) {
     }
 }
 
-fn cleanup_stale_work_directories(entry_directory: &Path) {
+fn cleanup_stale_work_directories(entry_directory: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(entry_directory) else {
         return;
     };
@@ -826,7 +910,7 @@ fn cleanup_stale_work_directories(entry_directory: &Path) {
         let path = entry.path();
         if path.is_dir()
             && let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && name.starts_with("work-")
+            && name.starts_with(prefix)
         {
             try_delete_directory(&path);
         }
@@ -886,6 +970,29 @@ mod tests {
         assert_eq!(load("https://www.youtube.com/shorts/dQw4w9WgXcQ"), expected);
         assert_eq!(load("https://example.com/watch?v=dQw4w9WgXcQ"), None);
         assert_eq!(load("https://www.youtube.com/@channel"), None);
+    }
+
+    #[test]
+    fn audio_and_video_share_a_directory_without_mixing() {
+        let directory = std::env::temp_dir().join(format!("smp-video-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let video = directory.join("video.mkv");
+        std::fs::write(&video, "x").unwrap();
+        assert_eq!(find_downloaded_file(&directory, DOWNLOAD_FILE_PREFIX), None);
+        assert_eq!(
+            find_downloaded_file(&directory, VIDEO_FILE_PREFIX).as_deref(),
+            video.to_str()
+        );
+
+        // One download tidies up only after its own kind.
+        let audio_work = create_work_directory(&directory, WORK_DIRECTORY_PREFIX).unwrap();
+        let video_work = create_work_directory(&directory, VIDEO_WORK_DIRECTORY_PREFIX).unwrap();
+        cleanup_stale_work_directories(&directory, WORK_DIRECTORY_PREFIX);
+        assert!(!audio_work.exists());
+        assert!(video_work.exists());
+        cleanup_downloaded_files(&directory, None);
+        assert!(video.exists());
+        try_delete_directory(&directory);
     }
 
     #[test]

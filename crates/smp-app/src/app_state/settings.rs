@@ -21,12 +21,14 @@ impl AppState {
         self.with_window(|w| {
             w.set_settings(data);
             w.set_volume_value(volume);
+            w.set_video_enabled(self.settings.show_video);
             w.set_app_version(env!("CARGO_PKG_VERSION").into());
         });
     }
 
     pub fn apply_settings(&mut self, data: SettingsData) {
-        let previous = std::mem::replace(&mut self.settings, from_ui(&data, self.volume_percent));
+        let settings = from_ui(&data, &self.settings);
+        let previous = std::mem::replace(&mut self.settings, settings);
         self.save_settings();
 
         if self.settings.default_loop_mode != previous.default_loop_mode {
@@ -71,6 +73,7 @@ impl AppState {
             return;
         }
         self.cancel_prefetch();
+        self.cancel_video_download();
         self.is_busy = true;
         self.refresh_ui();
         self.tokio_handle.spawn_blocking(|| {
@@ -101,7 +104,8 @@ fn to_ui(settings: &Settings) -> SettingsData {
     }
 }
 
-fn from_ui(data: &SettingsData, volume: i32) -> Settings {
+/// What the panel doesn't offer is taken from `current`.
+fn from_ui(data: &SettingsData, current: &Settings) -> Settings {
     Settings {
         discord: DiscordSettings {
             enabled: data.discord_enabled,
@@ -111,8 +115,8 @@ fn from_ui(data: &SettingsData, volume: i32) -> Settings {
             show_while_paused: data.discord_paused,
         },
         remember_volume: data.remember_volume,
-        volume,
         default_loop_mode: at(&LOOP_MODES, data.default_loop),
+        ..current.clone()
     }
 }
 
@@ -141,9 +145,10 @@ mod tests {
                     },
                     default_loop_mode,
                     volume: 42,
+                    show_video: true,
                     ..Default::default()
                 };
-                assert_eq!(from_ui(&to_ui(&settings), 42), settings);
+                assert_eq!(from_ui(&to_ui(&settings), &settings), settings);
             }
         }
     }

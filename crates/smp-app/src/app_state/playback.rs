@@ -6,10 +6,19 @@ use smp_discord::NowPlaying;
 use smp_playback::{PlaybackController, PlaybackEvent};
 use tokio_util::sync::CancellationToken;
 
+use super::video::VideoState;
 use super::{AppState, with_state};
 use crate::media_session::{Snapshot, Status, Track};
 use crate::resolve::{self, ResolveError, ResolvedPlayback};
 use crate::ui_bridge;
+
+/// A URL being downloaded ahead of time.
+#[derive(Debug)]
+pub(super) struct Prefetch {
+    url: String,
+    with_video: bool,
+    cancellation: CancellationToken,
+}
 
 impl AppState {
     pub fn start_track(&mut self, index: usize) {
@@ -32,10 +41,11 @@ impl AppState {
         self.position_timer.stop();
         self.reset_transport_ui();
         self.stop_playback_controller(true);
+        self.set_video(VideoState::Off);
 
         let item = self.queue[index].clone();
         // Keep a download that this track is about to use.
-        if self.prefetch.as_ref().is_some_and(|(url, _)| *url != item.path) {
+        if self.prefetch.as_ref().is_some_and(|prefetch| prefetch.url != item.path) {
             self.cancel_prefetch();
         }
         self.stop_waiting_for_mix();
@@ -49,6 +59,7 @@ impl AppState {
             w.set_status(status.into());
         });
         self.refresh_ui();
+        self.load_artwork();
 
         let ytdlp = self.ytdlp.clone();
         let ffmpeg = self.ffmpeg.clone();
@@ -57,6 +68,7 @@ impl AppState {
             item_path: item.path.clone(),
             item_kind: item.kind,
             is_url_source: item.is_url_source,
+            prefer_video: self.settings.show_video,
             current_index: index,
             queue_len: self.queue.len(),
         };
@@ -96,16 +108,11 @@ impl AppState {
                     self.with_window(move |w| w.set_queue_info(queue_info.into()));
                 }
                 self.load_queue_into_ui();
+                self.load_artwork();
 
-                match self.ensure_playback_controller() {
-                    Ok(controller) => {
-                        let started = controller.play(&resolved.playback_path);
-                        if !started {
-                            self.handle_playback_failure("Could not start playback with LibVLC.".to_string());
-                        }
-                    }
-                    Err(message) => self.handle_playback_failure(message),
-                }
+                // Video may have been switched off while the track was loading.
+                let with_video = resolved.has_video && self.settings.show_video;
+                self.play_source(&resolved.playback_path, with_video, Duration::ZERO);
             }
             Err(ResolveError::Cancelled) => {}
             Err(ResolveError::Message(message)) => self.handle_playback_failure(message),
@@ -117,9 +124,21 @@ impl AppState {
         }
     }
 
+    pub(super) fn play_source(&mut self, path: &str, with_video: bool, start_position: Duration) {
+        let started = self
+            .ensure_playback_controller()
+            .map(|controller| controller.play(path, with_video, start_position));
+        match started {
+            Ok(true) if with_video => self.set_video(VideoState::Showing),
+            Ok(true) => {}
+            Ok(false) => self.handle_playback_failure("Could not start playback with LibVLC.".to_string()),
+            Err(message) => self.handle_playback_failure(message),
+        }
+    }
+
     fn ensure_playback_controller(&mut self) -> Result<&mut PlaybackController, String> {
         if self.playback_controller.is_none() {
-            let (mut controller, mut receiver) = PlaybackController::new()?;
+            let (mut controller, mut receiver) = PlaybackController::new(self.latest_frame.receiver())?;
             controller.set_volume(self.volume_percent);
             controller.set_mute(self.is_muted);
             self.tokio_handle.spawn(async move {
@@ -155,6 +174,7 @@ impl AppState {
                 self.on_position_tick();
                 self.record_track_history();
                 self.update_discord_presence();
+                self.request_video();
                 self.prefetch_next_track();
                 self.refresh_ui();
             }
@@ -195,6 +215,10 @@ impl AppState {
     /// Downloads the next URL while the current track plays, so there is no
     /// gap between the two.
     pub(super) fn prefetch_next_track(&mut self) {
+        // The current track's video has priority; this runs again after it.
+        if matches!(self.video, VideoState::Loading(_)) {
+            return;
+        }
         let next_index = get_next_index(self.current_index, self.queue.len() as i32, self.loop_mode);
         let next = usize::try_from(next_index)
             .ok()
@@ -202,24 +226,35 @@ impl AppState {
             .and_then(|index| self.queue.get(index))
             .filter(|item| item.is_url_source)
             .map(|item| item.path.clone());
-        if next.is_some() && next.as_deref() == self.prefetch.as_ref().map(|(url, _)| url.as_str()) {
+        let with_video = self.settings.show_video;
+        let is_running =
+            |prefetch: &Prefetch| Some(prefetch.url.as_str()) == next.as_deref() && prefetch.with_video == with_video;
+        if self.prefetch.as_ref().is_some_and(is_running) {
             return;
         }
 
         self.cancel_prefetch();
         if let Some(url) = next {
             let cancellation = CancellationToken::new();
-            self.prefetch = Some((url.clone(), cancellation.clone()));
+            self.prefetch = Some(Prefetch {
+                url: url.clone(),
+                with_video,
+                cancellation: cancellation.clone(),
+            });
             let ytdlp = self.ytdlp.clone();
             // Failures surface when the track is actually played.
-            self.tokio_handle
-                .spawn(async move { ytdlp.get_or_download(&url, &cancellation).await.map(drop) });
+            self.tokio_handle.spawn(async move {
+                let audio = ytdlp.get_or_download(&url, &cancellation).await;
+                if audio.is_ok() && with_video {
+                    let _ = ytdlp.get_or_download_video(&url, &cancellation).await;
+                }
+            });
         }
     }
 
     pub(super) fn cancel_prefetch(&mut self) {
-        if let Some((_, cancellation)) = self.prefetch.take() {
-            cancellation.cancel();
+        if let Some(prefetch) = self.prefetch.take() {
+            prefetch.cancellation.cancel();
         }
     }
 
@@ -245,7 +280,9 @@ impl AppState {
             self.position_timer.stop();
             self.is_playing = false;
         } else {
-            if let Some(controller) = self.playback_controller.as_mut() {
+            if !self.switch_to_waiting_video()
+                && let Some(controller) = self.playback_controller.as_mut()
+            {
                 controller.resume();
             }
             self.start_position_timer();
@@ -502,6 +539,7 @@ impl AppState {
 
     fn handle_playback_failure(&mut self, message: String) {
         self.position_timer.stop();
+        self.set_video(VideoState::Off);
         self.is_preparing_track = false;
         self.is_media_loaded = false;
         self.is_playing = false;
@@ -558,6 +596,7 @@ impl AppState {
         self.is_media_loaded = false;
         self.is_playing = false;
         self.stop_playback_controller(clear_source);
+        self.set_video(VideoState::Off);
         self.reset_transport_ui();
         self.discord.clear();
     }

@@ -9,7 +9,7 @@ use slint::Timer;
 use smp_core::history::PlaybackHistoryService;
 use smp_core::{LoopMode, PlaybackItem, Settings, SettingsStore};
 use smp_discord::DiscordPresenceService;
-use smp_playback::{FfmpegAudioCache, PlaybackController, YtDlpAudioCache};
+use smp_playback::{ArtworkCache, FfmpegAudioCache, PlaybackController, YtDlpAudioCache};
 use tokio_util::sync::CancellationToken;
 
 use crate::AppWindow;
@@ -22,6 +22,7 @@ mod mix;
 mod playback;
 mod settings;
 mod sources;
+mod video;
 mod view;
 
 thread_local! {
@@ -90,14 +91,18 @@ pub struct AppState {
     settings_store: SettingsStore,
     volume_save_timer: Timer,
     mix: Option<mix::MixSession>,
-    /// URL being downloaded ahead of time.
-    prefetch: Option<(String, CancellationToken)>,
+    prefetch: Option<playback::Prefetch>,
+    video: video::VideoState,
+    latest_frame: video::LatestFrame,
+    /// What the artwork on screen, or on its way there, belongs to.
+    artwork: Option<(String, CancellationToken)>,
     history: PlaybackHistoryService,
     discord: DiscordPresenceService,
     media_session: MediaSession,
     window_integration: Option<WindowIntegration>,
     ytdlp: Arc<YtDlpAudioCache>,
     ffmpeg: Arc<FfmpegAudioCache>,
+    artwork_cache: Arc<ArtworkCache>,
     playback_controller: Option<PlaybackController>,
     track_load_cancellation: Option<CancellationToken>,
     track_load_generation: u64,
@@ -132,12 +137,16 @@ impl AppState {
             volume_save_timer: Timer::default(),
             mix: None,
             prefetch: None,
+            video: video::VideoState::Off,
+            latest_frame: video::LatestFrame::default(),
+            artwork: None,
             history: PlaybackHistoryService::load(),
             discord: DiscordPresenceService::new(),
             media_session: MediaSession::new(),
             window_integration: None,
             ytdlp: Arc::new(YtDlpAudioCache::new()),
             ffmpeg: Arc::new(FfmpegAudioCache::new()),
+            artwork_cache: Arc::new(ArtworkCache::new()),
             playback_controller: None,
             track_load_cancellation: None,
             track_load_generation: 0,

@@ -222,6 +222,7 @@ fn wire_callbacks(window: &AppWindow) {
     window.on_volume_changed(|value| {
         app_state::with_state(|s| s.set_volume(value as f64));
     });
+    window.on_video_toggled(|| app_state::with_state(|s| s.toggle_video()));
     window.on_mute_changed(|muted| {
         app_state::with_state(|s| s.set_muted(muted));
     });

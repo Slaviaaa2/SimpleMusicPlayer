@@ -16,6 +16,8 @@ pub struct Settings {
     pub volume: i32,
     /// Loop mode for a new queue. `None` picks one from what was queued.
     pub default_loop_mode: Option<LoopMode>,
+    /// Play the picture along with the sound where there is one.
+    pub show_video: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +45,7 @@ impl Default for Settings {
             remember_volume: true,
             volume: 100,
             default_loop_mode: None,
+            show_video: false,
         }
     }
 }
@@ -112,6 +115,7 @@ mod tests {
             },
             volume: 35,
             default_loop_mode: Some(LoopMode::None),
+            show_video: true,
             ..Default::default()
         };
 

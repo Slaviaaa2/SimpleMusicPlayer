@@ -7,7 +7,8 @@
 ## できること
 
 - `mp3` `wav` `m4a` `aac` `flac` `ogg` などのローカル再生
-- `mp4` `mov` `wmv` `mkv` `webm` などの音声トラック再生
+- `mp4` `mov` `wmv` `mkv` `webm` などの再生(音声だけでも、映像付きでも)
+- 曲のサムネイル・ジャケット表示と、URL 再生での動画表示
 - フォルダをアルバムとしてまとめて読み込み
 - URL / ファイルパス / フォルダパスを同じ入力欄から追加
 - ドラッグアンドドロップでファイルやフォルダを追加(Windows / Linux の Wayland セッション)
@@ -100,6 +101,15 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 - `Space`: 再生 / 一時停止
 - `Left` / `Right`: 5 秒シーク
 - `Ctrl+Left` / `Ctrl+Right`: 前の曲 / 次の曲
+- `F`: 全画面表示の切り替え(映像の表示中。`Esc` でも戻ります)
+
+### サムネイルと動画
+
+- 右上に、URL ならサムネイル、音声ファイルなら埋め込みジャケット、動画ファイルなら 1 コマを表示します(`ffmpeg` が必要)。
+- `Video` ボタンか右上の画像を押すと映像付きの再生に切り替わります。オン / オフは次回起動時にも引き継ぎます。
+- 映像の表示中に右上の画像を押すと、映像を右上へ縮めてキューを見られます。もう一度押すと元に戻ります。
+- 映像のダブルクリックで全画面になります。
+- URL の動画は最大 720p で取得します。取得が終わるまでは音声だけを再生し、届いたら続きの位置から映像付きに切り替わります。
 
 ### 履歴
 
@@ -115,7 +125,7 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 - ミックスリストは YouTube がその都度生成するもので、同じ URL でも並びは毎回変わります。残りが 5 曲以下になると続きを取得し、キューにない曲だけを追加します。ログインが必要な「マイミックス」は、リンク先の動画から始まるミックスで代用します。
 - URL の曲を再生している間に次の曲を先に取得するので、曲間で待たされません。
 - `webm` `mkv` `opus` などの変換には `ffmpeg` が必要です。
-- 取得済み音声は `yt-dlp/`、変換済み音声は `transcoded/` としてキャッシュされます。場所は Windows ではアプリフォルダの `cache/`、Linux では `~/.cache/SimpleMusicPlayer/` です。
+- 取得済みの音声と動画は `yt-dlp/`、変換済み音声は `transcoded/`、サムネイルは `artwork/` としてキャッシュされます。場所は Windows ではアプリフォルダの `cache/`、Linux では `~/.cache/SimpleMusicPlayer/` です。
 
 ## Discord Rich Presence
 
@@ -131,7 +141,7 @@ URL 再生では動画のサムネイルとチャンネル名(アーティスト
 
 - Discord: 表示の有無、一行表示に出す内容(曲名 / アーティスト / アプリ名)、サムネイル、元動画へのリンク、一時停止中の表示
 - 再生: 音量の記憶、既定のループモード
-- ストレージ: 取得・変換済み音声のキャッシュ容量の確認と削除
+- ストレージ: 取得・変換済みの音声や動画のキャッシュ容量の確認と削除
 
 ## 開発者向け
 
@@ -208,10 +218,10 @@ packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ## GitHub Release
 
 - push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
-- `v1.3.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
+- `v1.4.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v1.3.0
-git push origin main v1.3.0
+git tag v1.4.0
+git push origin main v1.4.0
 ```
