@@ -145,6 +145,30 @@ install_files() {
     done
 }
 
+# Prints "TYPE DEFAULT_APP" for every type in the .desktop file $1.
+default_apps() {
+    has xdg-mime || return 0
+    local type app
+    while read -r type; do
+        app="$(xdg-mime query default "$type" 2>/dev/null)" || true
+        if [[ -n "$app" ]]; then
+            printf '%s %s\n' "$type" "$app"
+        fi
+    done < <(sed -n 's/^MimeType=//p' "$1" | tr -s ';' '\n')
+}
+
+# Where nothing was chosen explicitly, a newly installed app can become the
+# default by accident. $1 is the default_apps output from before.
+restore_default_apps() {
+    local type app
+    while read -r type app; do
+        if [[ -n "$app" && "$app" != "$APP_ID.desktop" &&
+            "$(xdg-mime query default "$type" 2>/dev/null)" == "$APP_ID.desktop" ]]; then
+            xdg-mime default "$app" "$type" 2>/dev/null || warn "Could not keep $app as the default for $type."
+        fi
+    done <<<"$1"
+}
+
 refresh_desktop_caches() {
     if has update-desktop-database; then
         update-desktop-database -q "$DATA_HOME/applications" || true
@@ -280,11 +304,14 @@ main() {
         binary="$tree/target/release/SimpleMusicPlayer"
     fi
 
+    local previous_defaults
+    previous_defaults="$(default_apps "$tree/packaging/linux/$APP_ID.desktop")"
     install_files "$binary" "$tree/packaging/linux"
     if [[ "$tools" == true ]]; then
         install_tools
     fi
     refresh_desktop_caches
+    restore_default_apps "$previous_defaults"
 
     info "Installed $("$BIN_PATH" --version)."
     info "Start it from the application menu, or run: $COMMAND_NAME"

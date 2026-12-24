@@ -69,7 +69,7 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 インストーラーは次を行います。
 
 - 最新リリースのバイナリを `~/.local/bin/simple-music-player` に配置(合うバイナリがなければ `main` をソースからビルド。その場合は Rust と libvlc の開発用ヘッダーが必要)
-- アプリメニューへの登録(`.desktop`・アイコン・対応形式の関連付け候補)。既定のアプリの設定は書き換えません
+- アプリメニューへの登録(`.desktop`・アイコン・対応形式の関連付け候補)。いまの既定のアプリはそのまま維持します
 - Dolphin のフォルダ右クリックメニューに「Simple Music Player で再生」を追加
 - `yt-dlp` と JavaScript runtime が見つからなければ `~/.local/share/SimpleMusicPlayer/tools/` へダウンロード(`--no-tools` で省略)
 
