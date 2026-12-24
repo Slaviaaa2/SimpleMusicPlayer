@@ -6,8 +6,8 @@
 
 use std::io;
 
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 use winreg::RegKey;
+use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
 
 use smp_core::normalize_path;
 
@@ -73,11 +73,11 @@ fn write_user_path(value: &str) -> io::Result<()> {
 }
 
 fn broadcast_environment_change() {
-    use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
     };
+    use windows::core::w;
 
     unsafe {
         SendMessageTimeoutW(

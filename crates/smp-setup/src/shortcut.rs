@@ -3,16 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::core::{Interface, HSTRING};
-use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+use windows::Win32::UI::Shell::{FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink};
+use windows::core::{HSTRING, Interface};
 
 use crate::config;
 
 pub fn shortcut_path() -> windows::core::Result<PathBuf> {
     let programs = unsafe { SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)? };
-    let programs = unsafe { programs.to_string() }
-        .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+    let programs =
+        unsafe { programs.to_string() }.map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
     Ok(PathBuf::from(programs).join(config::SHORTCUT_NAME))
 }
 

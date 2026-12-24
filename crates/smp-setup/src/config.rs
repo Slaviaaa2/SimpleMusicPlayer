@@ -11,8 +11,7 @@ pub const UNINSTALL_KEY_NAME: &str = "SimpleMusicPlayer";
 pub const PUBLISHER: &str = "zeros";
 
 pub const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-pub const DENO_URL: &str =
-    "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
+pub const DENO_URL: &str = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip";
 pub const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 
 /// Extensions registered for Open With / Default apps, dot-prefixed as the

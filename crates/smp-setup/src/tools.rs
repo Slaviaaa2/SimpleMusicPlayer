@@ -14,7 +14,10 @@ pub fn install_bundled_tools(app_dir: &Path, redownload: bool) -> Result<ToolIns
     let tools_root = app_dir.join("tools");
     fs::create_dir_all(&tools_root).map_err(|e| e.to_string())?;
 
-    let mut report = ToolInstallReport { installed: Vec::new(), skipped: Vec::new() };
+    let mut report = ToolInstallReport {
+        installed: Vec::new(),
+        skipped: Vec::new(),
+    };
 
     install_ytdlp(&tools_root.join("yt-dlp"), redownload, &mut report)?;
     install_deno(&tools_root.join("deno"), redownload, &mut report)?;
@@ -109,10 +112,7 @@ fn download_to_file(url: &str, target: &Path) -> Result<(), String> {
 }
 
 fn download_to_temp(url: &str, tag: &str) -> Result<PathBuf, String> {
-    let path = std::env::temp_dir().join(format!(
-        "simplemusicplayer-{tag}-{}.zip",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("simplemusicplayer-{tag}-{}.zip", std::process::id()));
     download_to_file(url, &path)?;
     Ok(path)
 }

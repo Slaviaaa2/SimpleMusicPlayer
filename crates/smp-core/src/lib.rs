@@ -13,4 +13,4 @@ pub use loop_mode::LoopMode;
 pub use playback_item::{PlaybackItem, PlaybackSourceKind};
 pub use process_output::{build_failure_details, build_failure_details_with_max_lines};
 pub use queue_navigator::{get_next_index, get_previous_index};
-pub use setup_state::{normalize_path, AppSetupState, AppSetupStateStore};
+pub use setup_state::{AppSetupState, AppSetupStateStore, normalize_path};

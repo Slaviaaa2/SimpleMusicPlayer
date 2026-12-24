@@ -31,7 +31,7 @@ pub struct UninstallOptions {
 mod windows_impl {
     use std::path::PathBuf;
 
-    use smp_core::{normalize_path, AppSetupStateStore};
+    use smp_core::{AppSetupStateStore, normalize_path};
 
     use super::{SetupRunResult, UninstallOptions};
     use crate::{config, path_env, shell_integration, shortcut, tools};
@@ -110,7 +110,7 @@ mod windows_impl {
         };
 
         unsafe {
-            use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+            use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
             // S_FALSE (already initialized) is fine; only real failures matter.
             let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             if hr.is_err() && hr != windows::Win32::Foundation::S_FALSE {
@@ -146,7 +146,10 @@ mod windows_impl {
         };
 
         AppSetupStateStore::new().mark_completed(&app_dir.to_string_lossy());
-        SetupRunResult { success: true, message: tool_message }
+        SetupRunResult {
+            success: true,
+            message: tool_message,
+        }
     }
 
     /// Blocking; called from the `--uninstall` CLI path before the UI starts.
@@ -199,10 +202,7 @@ mod windows_impl {
     fn schedule_app_directory_removal(app_dir: &std::path::Path) {
         let dir = app_dir.to_string_lossy().to_string();
         let _ = std::process::Command::new("cmd")
-            .args([
-                "/C",
-                &format!("ping -n 3 127.0.0.1 > nul & rmdir /S /Q \"{dir}\""),
-            ])
+            .args(["/C", &format!("ping -n 3 127.0.0.1 > nul & rmdir /S /Q \"{dir}\"")])
             .creation_flags_detached()
             .spawn();
     }
@@ -221,7 +221,10 @@ mod windows_impl {
     }
 
     fn fail(message: &str) -> SetupRunResult {
-        SetupRunResult { success: false, message: message.to_string() }
+        SetupRunResult {
+            success: false,
+            message: message.to_string(),
+        }
     }
 }
 

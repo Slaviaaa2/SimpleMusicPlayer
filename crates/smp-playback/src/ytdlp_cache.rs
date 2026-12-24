@@ -209,8 +209,7 @@ impl YtDlpAudioCache {
         };
         let _guard = lock.lock().await;
 
-        std::fs::create_dir_all(&entry_directory)
-            .map_err(|err| YtDlpError::Message(err.to_string()))?;
+        std::fs::create_dir_all(&entry_directory).map_err(|err| YtDlpError::Message(err.to_string()))?;
         cleanup_stale_work_directories(&entry_directory);
 
         let metadata_path = entry_directory.join(METADATA_FILE_NAME);
@@ -218,7 +217,9 @@ impl YtDlpAudioCache {
             let cached_entry = read_metadata(&metadata_path);
             return Ok(CachedAudioResult {
                 file_path: cached_file_path,
-                title: cached_entry.map(|entry| entry.title).unwrap_or_else(|| normalized_url.clone()),
+                title: cached_entry
+                    .map(|entry| entry.title)
+                    .unwrap_or_else(|| normalized_url.clone()),
                 source_url: normalized_url,
                 was_cached: true,
             });
@@ -244,7 +245,12 @@ impl YtDlpAudioCache {
             }
         }
 
-        if let Some(id) = metadata_result.metadata.id.as_deref().filter(|id| !id.trim().is_empty()) {
+        if let Some(id) = metadata_result
+            .metadata
+            .id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+        {
             cleanup_downloaded_files(&entry_directory, Some(id));
         }
 
@@ -253,8 +259,19 @@ impl YtDlpAudioCache {
             .download_to_cache(&normalized_url, &entry_directory, cancellation)
             .await?;
         if let Some(file_path) = first_attempt.file_path {
-            write_metadata(&metadata_path, &CachedAudioEntry { url: normalized_url.clone(), title: title.clone() });
-            return Ok(CachedAudioResult { file_path, title, source_url: normalized_url, was_cached: false });
+            write_metadata(
+                &metadata_path,
+                &CachedAudioEntry {
+                    url: normalized_url.clone(),
+                    title: title.clone(),
+                },
+            );
+            return Ok(CachedAudioResult {
+                file_path,
+                title,
+                source_url: normalized_url,
+                was_cached: false,
+            });
         }
 
         cleanup_downloaded_files(&entry_directory, None);
@@ -265,8 +282,19 @@ impl YtDlpAudioCache {
                 .download_to_cache(&normalized_url, &entry_directory, cancellation)
                 .await?;
             if let Some(file_path) = retry_attempt.file_path {
-                write_metadata(&metadata_path, &CachedAudioEntry { url: normalized_url.clone(), title: title.clone() });
-                return Ok(CachedAudioResult { file_path, title, source_url: normalized_url, was_cached: false });
+                write_metadata(
+                    &metadata_path,
+                    &CachedAudioEntry {
+                        url: normalized_url.clone(),
+                        title: title.clone(),
+                    },
+                );
+                return Ok(CachedAudioResult {
+                    file_path,
+                    title,
+                    source_url: normalized_url,
+                    was_cached: false,
+                });
             }
 
             cleanup_downloaded_files(&entry_directory, None);
@@ -355,15 +383,27 @@ impl YtDlpAudioCache {
         let outcome = self.run_download(normalized_url, &work_directory, cancellation).await;
         let attempt = outcome.map(|result| {
             if result.exit_code != 0 {
-                return DownloadAttempt { result, file_path: None };
+                return DownloadAttempt {
+                    result,
+                    file_path: None,
+                };
             }
 
             match find_downloaded_file(&work_directory) {
                 Some(downloaded_file) => match commit_downloaded_file(&downloaded_file, entry_directory) {
-                    Ok(committed) => DownloadAttempt { result, file_path: Some(committed) },
-                    Err(_) => DownloadAttempt { result, file_path: None },
+                    Ok(committed) => DownloadAttempt {
+                        result,
+                        file_path: Some(committed),
+                    },
+                    Err(_) => DownloadAttempt {
+                        result,
+                        file_path: None,
+                    },
                 },
-                None => DownloadAttempt { result, file_path: None },
+                None => DownloadAttempt {
+                    result,
+                    file_path: None,
+                },
             }
         });
 
@@ -490,7 +530,9 @@ impl YtDlpAudioCache {
 
         let generic_details = build_failure_details(stderr, stdout);
         let update_details = build_update_details(update_result);
-        YtDlpError::Message(format!("yt-dlp could not fetch this URL.{generic_details}{update_details}"))
+        YtDlpError::Message(format!(
+            "yt-dlp could not fetch this URL.{generic_details}{update_details}"
+        ))
     }
 }
 
@@ -617,12 +659,19 @@ fn parse_playlist_metadata(source_url: &str, stdout: &str) -> YtDlpPlaylistResul
         for entry_value in entries_value {
             let entry_title = entry_value.get("title").and_then(|v| v.as_str()).map(str::to_string);
             if let Some(entry_url) = build_playlist_entry_url(entry_value) {
-                entries.push(YtDlpPlaylistEntry { url: entry_url, title: entry_title });
+                entries.push(YtDlpPlaylistEntry {
+                    url: entry_url,
+                    title: entry_title,
+                });
             }
         }
     }
 
-    YtDlpPlaylistResult { url: source_url.to_string(), title, entries }
+    YtDlpPlaylistResult {
+        url: source_url.to_string(),
+        title,
+        entries,
+    }
 }
 
 fn build_playlist_entry_url(entry_value: &serde_json::Value) -> Option<String> {
@@ -702,12 +751,11 @@ fn cleanup_stale_work_directories(entry_directory: &Path) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("work-") {
-                    try_delete_directory(&path);
-                }
-            }
+        if path.is_dir()
+            && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && name.starts_with("work-")
+        {
+            try_delete_directory(&path);
         }
     }
 }
@@ -775,11 +823,25 @@ mod tests {
 
     #[test]
     fn build_update_details_reports_success_and_failure() {
-        let success = YtDlpProcessResult { exit_code: 0, stdout: String::new(), stderr: String::new() };
-        assert_eq!(build_update_details(Some(&success)), " yt-dlp was updated and the URL was retried.");
+        let success = YtDlpProcessResult {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+        assert_eq!(
+            build_update_details(Some(&success)),
+            " yt-dlp was updated and the URL was retried."
+        );
 
-        let failure = YtDlpProcessResult { exit_code: 1, stdout: String::new(), stderr: "boom".to_string() };
-        assert_eq!(build_update_details(Some(&failure)), " yt-dlp update was attempted but failed:  boom");
+        let failure = YtDlpProcessResult {
+            exit_code: 1,
+            stdout: String::new(),
+            stderr: "boom".to_string(),
+        };
+        assert_eq!(
+            build_update_details(Some(&failure)),
+            " yt-dlp update was attempted but failed:  boom"
+        );
 
         assert_eq!(build_update_details(None), "");
     }

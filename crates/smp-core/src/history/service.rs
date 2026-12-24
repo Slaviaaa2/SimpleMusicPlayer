@@ -30,11 +30,7 @@ impl PlaybackHistoryService {
         tracks.sort_by_key(|entry| std::cmp::Reverse(entry.last_played_at));
         tracks.truncate(MAX_HISTORY_ITEMS);
 
-        Self {
-            store,
-            albums,
-            tracks,
-        }
+        Self { store, albums, tracks }
     }
 
     pub fn albums(&self) -> &[AlbumHistoryEntry] {

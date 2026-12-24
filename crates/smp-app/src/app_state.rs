@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Timer, TimerMode};
 use smp_core::history::PlaybackHistoryService;
-use smp_core::{get_next_index, get_previous_index, media_file_types, source_collector, LoopMode, PlaybackItem};
+use smp_core::{LoopMode, PlaybackItem, get_next_index, get_previous_index, media_file_types, source_collector};
 use smp_discord::DiscordPresenceService;
 use smp_playback::{FfmpegAudioCache, PlaybackController, PlaybackEvent, YtDlpAudioCache, YtDlpPlaylistResult};
 use tokio_util::sync::CancellationToken;
 
+use crate::AppWindow;
 use crate::resolve::{self, ResolveError, ResolvedPlayback};
 use crate::ui_bridge;
-use crate::AppWindow;
 
 thread_local! {
     static STATE: RefCell<Option<AppState>> = const { RefCell::new(None) };
@@ -268,11 +268,11 @@ impl AppState {
         match result {
             Ok(resolved) => {
                 let mut resolved_title = None;
-                if let Some(item) = self.queue.get_mut(index) {
-                    if let Some(new_name) = &resolved.updated_display_name {
-                        item.update_display_name(Some(new_name));
-                        resolved_title = Some(item.display_name.clone());
-                    }
+                if let Some(item) = self.queue.get_mut(index)
+                    && let Some(new_name) = &resolved.updated_display_name
+                {
+                    item.update_display_name(Some(new_name));
+                    resolved_title = Some(item.display_name.clone());
                 }
                 // The big title was set from the pre-resolve display name in
                 // start_track (the raw URL for URL sources); push the
@@ -404,14 +404,13 @@ impl AppState {
             return;
         }
 
-        if self.is_media_loaded {
-            if let Some(controller) = self.playback_controller.as_mut() {
-                if controller.position() > Duration::from_secs(3) {
-                    controller.set_position(Duration::ZERO);
-                    self.on_position_tick();
-                    return;
-                }
-            }
+        if self.is_media_loaded
+            && let Some(controller) = self.playback_controller.as_mut()
+            && controller.position() > Duration::from_secs(3)
+        {
+            controller.set_position(Duration::ZERO);
+            self.on_position_tick();
+            return;
         }
 
         if self.current_index < 0 || self.queue.len() == 1 {
@@ -559,9 +558,7 @@ impl AppState {
         self.with_window(|w| {
             #[cfg(windows)]
             {
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE,
-                };
+                use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
                 if let Ok(hwnd) = crate::windows_drop_target::window_hwnd(w.window()) {
                     unsafe {
                         if IsIconic(hwnd).as_bool() {
@@ -641,9 +638,8 @@ impl AppState {
         self.is_busy = true;
         self.refresh_ui();
 
-        let dialog = self.parented_dialog(
-            rfd::AsyncFileDialog::new().set_title("Select an album folder to append to the queue"),
-        );
+        let dialog = self
+            .parented_dialog(rfd::AsyncFileDialog::new().set_title("Select an album folder to append to the queue"));
         let picked = dialog.pick_folder();
         let _ = slint::spawn_local(async move {
             let picked = picked.await;
@@ -782,11 +778,16 @@ impl AppState {
         };
 
         self.apply_default_loop_mode_for_queue();
-        self.history.record_album(&playlist.url, added_items.len() as i32, Some(&playlist.title));
+        self.history
+            .record_album(&playlist.url, added_items.len() as i32, Some(&playlist.title));
         self.load_history_into_ui();
         self.load_queue_into_ui();
 
-        let status = if added_items.is_empty() { "Playlist is empty." } else { "Playlist added." };
+        let status = if added_items.is_empty() {
+            "Playlist is empty."
+        } else {
+            "Playlist added."
+        };
         self.with_window(|w| w.set_status(status.into()));
         self.refresh_ui();
 
@@ -925,14 +926,21 @@ impl AppState {
             return;
         }
 
-        let position = self.playback_controller.as_ref().map_or(Duration::ZERO, |c| c.position());
-        let duration = self.playback_controller.as_ref().map_or(Duration::ZERO, |c| c.duration());
+        let position = self
+            .playback_controller
+            .as_ref()
+            .map_or(Duration::ZERO, |c| c.position());
+        let duration = self
+            .playback_controller
+            .as_ref()
+            .map_or(Duration::ZERO, |c| c.duration());
         let index = self.current_index as usize;
         let total = self.queue.len();
         let is_playing = self.is_playing;
         let item = self.queue[index].clone();
 
-        self.discord.set_now_playing(&item, index, total, is_playing, position, duration);
+        self.discord
+            .set_now_playing(&item, index, total, is_playing, position, duration);
     }
 
     fn record_track_history(&mut self) {
@@ -1068,8 +1076,16 @@ impl AppState {
         let is_loop_enabled = !self.is_busy;
         let is_source_input_enabled = !self.is_busy;
 
-        let queue_summary = if queue_len == 0 { "0 queued".to_string() } else { format!("{queue_len} queued") };
-        let queue_count_text = if queue_len == 0 { "Queue empty".to_string() } else { queue_summary.clone() };
+        let queue_summary = if queue_len == 0 {
+            "0 queued".to_string()
+        } else {
+            format!("{queue_len} queued")
+        };
+        let queue_count_text = if queue_len == 0 {
+            "Queue empty".to_string()
+        } else {
+            queue_summary.clone()
+        };
         let current_index_text = if self.current_index >= 0 && (self.current_index as usize) < queue_len {
             format!("Track {}/{}", self.current_index + 1, queue_len)
         } else {
@@ -1090,7 +1106,11 @@ impl AppState {
             status = Some("Ready for local files, albums, and URL playback.".to_string());
         } else if self.current_index >= 0 && (self.current_index as usize) < queue_len {
             let item = &self.queue[self.current_index as usize];
-            queue_info = Some(ui_bridge::build_queue_text(item, self.current_index as usize, queue_len));
+            queue_info = Some(ui_bridge::build_queue_text(
+                item,
+                self.current_index as usize,
+                queue_len,
+            ));
 
             if !self.is_preparing_track {
                 status = Some(if self.is_playing {
@@ -1205,13 +1225,12 @@ impl AppState {
         self.refresh_ui();
 
         self.tokio_handle.spawn(async {
-            let result =
-                tokio::task::spawn_blocking(|| smp_setup::run_setup(false, env!("CARGO_PKG_VERSION")))
-                    .await
-                    .unwrap_or_else(|join_error| smp_setup::SetupRunResult {
-                        success: false,
-                        message: format!("Setup crashed: {join_error}"),
-                    });
+            let result = tokio::task::spawn_blocking(|| smp_setup::run_setup(false, env!("CARGO_PKG_VERSION")))
+                .await
+                .unwrap_or_else(|join_error| smp_setup::SetupRunResult {
+                    success: false,
+                    message: format!("Setup crashed: {join_error}"),
+                });
 
             let _ = slint::invoke_from_event_loop(move || {
                 with_state(|state| state.handle_setup_finished(result));
@@ -1231,7 +1250,10 @@ impl AppState {
             self.with_window(|w| w.set_status("Setup complete.".into()));
             self.show_info_dialog(
                 "Setup complete",
-                &format!("Setup finished. Shortcuts and optional tools are ready for this app folder.\n{}", result.message),
+                &format!(
+                    "Setup finished. Shortcuts and optional tools are ready for this app folder.\n{}",
+                    result.message
+                ),
             );
         } else {
             self.with_window(|w| w.set_status("Setup incomplete.".into()));

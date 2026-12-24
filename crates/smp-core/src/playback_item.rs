@@ -29,14 +29,8 @@ impl PlaybackItem {
         context_text: Option<String>,
     ) -> Self {
         let path = path.into();
-        let is_album_source = matches!(
-            kind,
-            PlaybackSourceKind::AlbumTrack | PlaybackSourceKind::PlaylistTrack
-        );
-        let is_url_source = matches!(
-            kind,
-            PlaybackSourceKind::Url | PlaybackSourceKind::PlaylistTrack
-        );
+        let is_album_source = matches!(kind, PlaybackSourceKind::AlbumTrack | PlaybackSourceKind::PlaylistTrack);
+        let is_url_source = matches!(kind, PlaybackSourceKind::Url | PlaybackSourceKind::PlaylistTrack);
         let source_label = match kind {
             PlaybackSourceKind::AlbumTrack => "ALBUM",
             PlaybackSourceKind::PlaylistTrack => "PLAYLIST",
@@ -44,8 +38,7 @@ impl PlaybackItem {
             PlaybackSourceKind::File => "FILE",
         };
         let context_text = non_blank(context_text).unwrap_or_else(|| build_context_text(&path, kind));
-        let display_name =
-            non_blank(display_name).unwrap_or_else(|| build_fallback_name(&path, is_url_source));
+        let display_name = non_blank(display_name).unwrap_or_else(|| build_fallback_name(&path, is_url_source));
 
         Self {
             path,
@@ -72,11 +65,7 @@ impl PlaybackItem {
         Self::new(url, PlaybackSourceKind::Url, display_name, None)
     }
 
-    pub fn from_playlist_track(
-        url: impl Into<String>,
-        playlist_title: &str,
-        title: Option<String>,
-    ) -> Self {
+    pub fn from_playlist_track(url: impl Into<String>, playlist_title: &str, title: Option<String>) -> Self {
         let url = url.into();
         let display_name = title.or_else(|| Some(url.clone()));
         Self::new(
@@ -88,10 +77,10 @@ impl PlaybackItem {
     }
 
     pub fn update_display_name(&mut self, display_name: Option<&str>) {
-        if let Some(trimmed) = display_name.map(str::trim) {
-            if !trimmed.is_empty() {
-                self.display_name = trimmed.to_string();
-            }
+        if let Some(trimmed) = display_name.map(str::trim)
+            && !trimmed.is_empty()
+        {
+            self.display_name = trimmed.to_string();
         }
     }
 }
@@ -101,12 +90,11 @@ fn non_blank(value: Option<String>) -> Option<String> {
 }
 
 fn build_fallback_name(source: &str, is_url_source: bool) -> String {
-    if is_url_source {
-        if let Ok(url) = Url::parse(source) {
-            if let Some(host) = url.host_str() {
-                return host.to_string();
-            }
-        }
+    if is_url_source
+        && let Ok(url) = Url::parse(source)
+        && let Some(host) = url.host_str()
+    {
+        return host.to_string();
     }
 
     Path::new(source)
@@ -117,20 +105,19 @@ fn build_fallback_name(source: &str, is_url_source: bool) -> String {
 }
 
 fn build_context_text(source: &str, kind: PlaybackSourceKind) -> String {
-    if matches!(kind, PlaybackSourceKind::Url | PlaybackSourceKind::PlaylistTrack) {
-        if let Ok(url) = Url::parse(source) {
-            return url.to_string();
-        }
+    if matches!(kind, PlaybackSourceKind::Url | PlaybackSourceKind::PlaylistTrack)
+        && let Ok(url) = Url::parse(source)
+    {
+        return url.to_string();
     }
 
-    if kind == PlaybackSourceKind::AlbumTrack {
-        if let Some(album_dir_name) = Path::new(source)
+    if kind == PlaybackSourceKind::AlbumTrack
+        && let Some(album_dir_name) = Path::new(source)
             .parent()
             .and_then(|dir| dir.file_name())
             .and_then(|name| name.to_str())
-        {
-            return format!("Album \u{b7} {album_dir_name}");
-        }
+    {
+        return format!("Album \u{b7} {album_dir_name}");
     }
 
     match Path::new(source).parent() {

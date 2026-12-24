@@ -134,9 +134,9 @@ fn decode_sources(message: &str) -> Vec<String> {
 }
 
 #[cfg(windows)]
-pub use windows_imp::Listener;
-#[cfg(windows)]
 use windows_imp as imp;
+#[cfg(windows)]
+pub use windows_imp::Listener;
 
 #[cfg(windows)]
 mod windows_imp {
@@ -201,9 +201,9 @@ mod windows_imp {
 }
 
 #[cfg(unix)]
-pub use unix_imp::Listener;
-#[cfg(unix)]
 use unix_imp as imp;
+#[cfg(unix)]
+pub use unix_imp::Listener;
 
 #[cfg(unix)]
 mod unix_imp {

@@ -25,9 +25,7 @@ pub fn resolve_executable_path(tool_name: &str) -> Option<PathBuf> {
 pub fn resolve_tool(tool_name: &str) -> ToolResolution {
     let mut searched_paths = Vec::new();
 
-    for (candidate, source) in
-        enumerate_local_tool_paths(tool_name).chain(enumerate_path_tool_paths(tool_name))
-    {
+    for (candidate, source) in enumerate_local_tool_paths(tool_name).chain(enumerate_path_tool_paths(tool_name)) {
         searched_paths.push(candidate.clone());
         if candidate.is_file() {
             return ToolResolution {
@@ -57,24 +55,22 @@ fn enumerate_executable_names(tool_name: &str) -> Vec<String> {
     names
 }
 
-fn enumerate_local_tool_paths(
-    tool_name: &str,
-) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {
+fn enumerate_local_tool_paths(tool_name: &str) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {
     let base = app_base_directory();
     let tool_name = tool_name.to_string();
-    enumerate_executable_names(&tool_name).into_iter().flat_map(move |name| {
-        [
-            base.join("tools").join(&tool_name).join(&name),
-            base.join("tools").join(&name),
-        ]
+    enumerate_executable_names(&tool_name)
         .into_iter()
-        .map(|path| (path, ToolResolutionSource::Bundled))
-    })
+        .flat_map(move |name| {
+            [
+                base.join("tools").join(&tool_name).join(&name),
+                base.join("tools").join(&name),
+            ]
+            .into_iter()
+            .map(|path| (path, ToolResolutionSource::Bundled))
+        })
 }
 
-fn enumerate_path_tool_paths(
-    tool_name: &str,
-) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {
+fn enumerate_path_tool_paths(tool_name: &str) -> impl Iterator<Item = (PathBuf, ToolResolutionSource)> {
     let names = enumerate_executable_names(tool_name);
     let dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|value| std::env::split_paths(&value).collect())

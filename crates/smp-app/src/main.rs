@@ -87,7 +87,7 @@ fn run_uninstall_and_exit(args: &[String]) -> ! {
     // from a terminal, reattach to it so the result message is visible.
     #[cfg(windows)]
     unsafe {
-        use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);
     }
 
@@ -141,9 +141,9 @@ fn resolve_initial_sources(options: &CliOptions) -> Vec<String> {
     let current_dir = std::env::current_dir().unwrap_or_default();
     let has_media = std::fs::read_dir(&current_dir)
         .map(|entries| {
-            entries
-                .flatten()
-                .any(|entry| entry.path().is_file() && smp_core::media_file_types::is_supported(&entry.path().to_string_lossy()))
+            entries.flatten().any(|entry| {
+                entry.path().is_file() && smp_core::media_file_types::is_supported(&entry.path().to_string_lossy())
+            })
         })
         .unwrap_or(false);
 

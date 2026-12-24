@@ -5,8 +5,8 @@
 use std::io;
 use std::path::Path;
 
-use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
+use winreg::enums::HKEY_CURRENT_USER;
 
 use crate::config;
 
@@ -34,8 +34,7 @@ pub fn install(paths: &ShellIntegrationPaths, display_version: &str) -> io::Resu
     folder_command_key.set_value("", &folder_command)?;
 
     // Explorer folder-background context menu
-    let (background_key, _) =
-        hkcu.create_subkey(r"Software\Classes\Directory\Background\shell\SimpleMusicPlayer")?;
+    let (background_key, _) = hkcu.create_subkey(r"Software\Classes\Directory\Background\shell\SimpleMusicPlayer")?;
     background_key.set_value("", &format!("Open here with {}", config::APP_NAME))?;
     background_key.set_value("Icon", exe)?;
     let (background_command_key, _) = background_key.create_subkey("command")?;
@@ -50,8 +49,10 @@ pub fn install(paths: &ShellIntegrationPaths, display_version: &str) -> io::Resu
     prog_id_icon_key.set_value("", exe)?;
 
     // Applications\<exe> (Open With)
-    let (application_key, _) =
-        hkcu.create_subkey(format!(r"Software\Classes\Applications\{}", config::APPLICATION_KEY_NAME))?;
+    let (application_key, _) = hkcu.create_subkey(format!(
+        r"Software\Classes\Applications\{}",
+        config::APPLICATION_KEY_NAME
+    ))?;
     application_key.set_value("FriendlyAppName", &config::APP_NAME)?;
     let (application_command_key, _) = application_key.create_subkey(r"shell\open\command")?;
     application_command_key.set_value("", &file_command)?;
@@ -77,8 +78,7 @@ pub fn install(paths: &ShellIntegrationPaths, display_version: &str) -> io::Resu
         supported_types_key.set_value(&extension, &"")?;
         file_associations_key.set_value(&extension, &config::PROG_ID)?;
 
-        let (open_with_key, _) =
-            hkcu.create_subkey(format!(r"Software\Classes\{extension}\OpenWithProgids"))?;
+        let (open_with_key, _) = hkcu.create_subkey(format!(r"Software\Classes\{extension}\OpenWithProgids"))?;
         open_with_key.set_value(config::PROG_ID, &"")?;
     }
 
@@ -119,10 +119,7 @@ pub fn uninstall() -> io::Result<()> {
         config::UNINSTALL_KEY_NAME
     ));
 
-    if let Ok(registered) = hkcu.open_subkey_with_flags(
-        r"Software\RegisteredApplications",
-        winreg::enums::KEY_WRITE,
-    ) {
+    if let Ok(registered) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", winreg::enums::KEY_WRITE) {
         let _ = registered.delete_value(config::APP_NAME);
     }
 

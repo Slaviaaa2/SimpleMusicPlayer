@@ -113,7 +113,8 @@ pub async fn resolve_playback_path(
     if ffmpeg.requires_transcode(&item_path) {
         if !ffmpeg.is_available() {
             return Err(ResolveError::Message(
-                "ffmpeg was not found in PATH or the bundled tools directory, so this file could not be decoded.".to_string(),
+                "ffmpeg was not found in PATH or the bundled tools directory, so this file could not be decoded."
+                    .to_string(),
             ));
         }
         set_status(&window, "Converting this source for reliable playback...");

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use slint::VecModel;
-use smp_core::history::{AlbumHistoryEntry, TrackHistoryEntry};
 use smp_core::PlaybackItem;
+use smp_core::history::{AlbumHistoryEntry, TrackHistoryEntry};
 
 use crate::{AlbumHistoryData, QueueItemData, TrackHistoryData};
 

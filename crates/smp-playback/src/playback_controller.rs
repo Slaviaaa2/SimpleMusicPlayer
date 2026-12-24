@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use url::Url;
 use vlc::{EventType, Instance, Media, MediaPlayer, MediaPlayerAudioEx};
 
@@ -125,10 +125,10 @@ fn attach_events(media_player: &MediaPlayer, sender: UnboundedSender<PlaybackEve
 }
 
 fn create_media(instance: &Instance, source_path: &str) -> Option<Media> {
-    if let Ok(url) = Url::parse(source_path) {
-        if url.scheme() == "http" || url.scheme() == "https" {
-            return Media::new_location(instance, source_path);
-        }
+    if let Ok(url) = Url::parse(source_path)
+        && (url.scheme() == "http" || url.scheme() == "https")
+    {
+        return Media::new_location(instance, source_path);
     }
 
     Media::new_path(instance, source_path)

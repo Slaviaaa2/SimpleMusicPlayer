@@ -2,8 +2,8 @@ use std::fs;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// Best-effort JSON persistence: load/save failures are swallowed (matching
 /// JsonFileStore.cs, which never lets a corrupt or missing file crash the app).
@@ -35,10 +35,10 @@ where
             return;
         };
 
-        if let Some(dir) = self.file_path.parent() {
-            if fs::create_dir_all(dir).is_err() {
-                return;
-            }
+        if let Some(dir) = self.file_path.parent()
+            && fs::create_dir_all(dir).is_err()
+        {
+            return;
         }
 
         let _ = fs::write(&self.file_path, json);
@@ -66,7 +66,9 @@ mod tests {
     fn save_then_load_round_trips() {
         let path = std::env::temp_dir().join(format!("smp-core-roundtrip-{}.json", std::process::id()));
         let store: JsonFileStore<Sample> = JsonFileStore::new(&path);
-        let value = Sample { value: "hello".to_string() };
+        let value = Sample {
+            value: "hello".to_string(),
+        };
 
         store.save(&value);
         assert_eq!(store.load(), value);

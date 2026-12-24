@@ -3,11 +3,9 @@ name = "smp-setup"
 version.workspace = true
 edition.workspace = true
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 smp-core = { path = "../smp-core" }
 dirs.workspace = true
-
-[target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 reqwest = { version = "0.13", features = ["blocking"] }
 zip = "8"

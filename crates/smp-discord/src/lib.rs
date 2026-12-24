@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
+use discord_rich_presence::{DiscordIpc, DiscordIpcClient, activity};
 use smp_core::PlaybackItem;
 
 const APPLICATION_ID: &str = "1504140042820522125";
@@ -48,10 +48,11 @@ impl DiscordPresenceService {
             .details(&item.display_name)
             .state(&state);
 
-        if is_playing && duration > Duration::ZERO {
-            if let Some(timestamps) = playback_timestamps(position, duration) {
-                payload = payload.timestamps(timestamps);
-            }
+        if is_playing
+            && duration > Duration::ZERO
+            && let Some(timestamps) = playback_timestamps(position, duration)
+        {
+            payload = payload.timestamps(timestamps);
         }
 
         let _ = client.set_activity(payload);

@@ -37,11 +37,9 @@ impl JavaScriptRuntimeSelection {
 
 pub fn resolve_for_ytdlp() -> Option<JavaScriptRuntimeSelection> {
     CANDIDATES.iter().find_map(|candidate| {
-        tool_path_resolver::resolve_executable_path(candidate.executable_name).map(|path| {
-            JavaScriptRuntimeSelection {
-                runtime_name: candidate.ytdlp_runtime_name.to_string(),
-                executable_path: path.to_string_lossy().to_string(),
-            }
+        tool_path_resolver::resolve_executable_path(candidate.executable_name).map(|path| JavaScriptRuntimeSelection {
+            runtime_name: candidate.ytdlp_runtime_name.to_string(),
+            executable_path: path.to_string_lossy().to_string(),
         })
     })
 }

@@ -7,12 +7,12 @@
 use std::ffi::c_void;
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::core::implement;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
+use windows::core::implement;
 
 #[implement(IDropTarget)]
 struct DropHandler {
@@ -57,7 +57,11 @@ impl IDropTarget_Impl for DropHandler_Impl {
             None => Vec::new(),
         };
         unsafe {
-            *pdweffect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY };
+            *pdweffect = if paths.is_empty() {
+                DROPEFFECT_NONE
+            } else {
+                DROPEFFECT_COPY
+            };
         }
         if !paths.is_empty() {
             (self.on_drop)(paths);
@@ -116,7 +120,10 @@ pub fn register(window: &slint::Window, on_drop: impl Fn(Vec<String>) + 'static)
         let _ = RevokeDragDrop(hwnd);
     }
 
-    let target: IDropTarget = DropHandler { on_drop: Box::new(on_drop) }.into();
+    let target: IDropTarget = DropHandler {
+        on_drop: Box::new(on_drop),
+    }
+    .into();
     unsafe { RegisterDragDrop(hwnd, &target) }
 }
 

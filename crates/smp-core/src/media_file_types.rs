@@ -1,6 +1,5 @@
 const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "mp3", "wav", "aac", "m4a", "flac", "wma", "ogg", "opus", "mp4", "m4v", "mov", "wmv", "avi",
-    "mkv", "webm",
+    "mp3", "wav", "aac", "m4a", "flac", "wma", "ogg", "opus", "mp4", "m4v", "mov", "wmv", "avi", "mkv", "webm",
 ];
 
 const TRANSCODE_EXTENSIONS: &[&str] = &["mkv", "webm", "opus"];

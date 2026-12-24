@@ -128,7 +128,6 @@ fn kill_tree(_pid: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[cfg(windows)]
     #[tokio::test]
@@ -151,9 +150,7 @@ mod tests {
         let cancellation = CancellationToken::new();
         cancellation.cancel();
 
-        let result = runner
-            .run("cmd", ["/C", "timeout /T 30"], None, &cancellation)
-            .await;
+        let result = runner.run("cmd", ["/C", "timeout /T 30"], None, &cancellation).await;
 
         assert!(matches!(result, Err(RunError::Cancelled)));
     }

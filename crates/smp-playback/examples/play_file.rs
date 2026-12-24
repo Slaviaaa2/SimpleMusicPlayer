@@ -16,7 +16,10 @@ async fn main() {
     let cancellation = CancellationToken::new();
 
     let playback_path = if ytdlp.is_supported_url(&source) {
-        println!("Fetching audio from URL via yt-dlp (available: {})...", ytdlp.is_available());
+        println!(
+            "Fetching audio from URL via yt-dlp (available: {})...",
+            ytdlp.is_available()
+        );
         let cached = ytdlp
             .get_or_download(&source, &cancellation)
             .await

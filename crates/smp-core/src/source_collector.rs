@@ -3,7 +3,7 @@ use std::path::Path;
 
 use rand::seq::SliceRandom;
 
-use crate::{media_file_types, PlaybackItem};
+use crate::{PlaybackItem, media_file_types};
 
 pub struct AlbumSourceRecord {
     pub path: String,
@@ -53,11 +53,7 @@ where
     PlaybackSourceCollectionResult { items, albums }
 }
 
-fn add_album_source(
-    source: &str,
-    items: &mut Vec<PlaybackItem>,
-    albums: &mut Vec<AlbumSourceRecord>,
-) {
+fn add_album_source(source: &str, items: &mut Vec<PlaybackItem>, albums: &mut Vec<AlbumSourceRecord>) {
     let mut album_files: Vec<String> = fs::read_dir(source)
         .into_iter()
         .flatten()
@@ -115,11 +111,7 @@ mod tests {
         File::create(dir.join("a.mp3")).unwrap();
         File::create(dir.join("notes.txt")).unwrap();
 
-        let result = collect(
-            vec![dir.to_string_lossy().to_string()],
-            |_| false,
-            false,
-        );
+        let result = collect(vec![dir.to_string_lossy().to_string()], |_| false, false);
 
         assert_eq!(result.items.len(), 2);
         assert!(result.items[0].display_name < result.items[1].display_name);

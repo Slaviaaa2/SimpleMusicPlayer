@@ -2,11 +2,7 @@ pub fn build_failure_details(standard_error: &str, standard_output: &str) -> Str
     build_failure_details_with_max_lines(standard_error, standard_output, 3)
 }
 
-pub fn build_failure_details_with_max_lines(
-    standard_error: &str,
-    standard_output: &str,
-    max_lines: usize,
-) -> String {
+pub fn build_failure_details_with_max_lines(standard_error: &str, standard_output: &str, max_lines: usize) -> String {
     let combined = if standard_error.trim().is_empty() {
         standard_output
     } else {
