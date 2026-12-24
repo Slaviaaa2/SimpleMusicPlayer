@@ -30,6 +30,8 @@ pub struct Track {
     pub title: String,
     pub context: String,
     pub source: String,
+    pub artist: Option<String>,
+    pub thumbnail_url: Option<String>,
     pub duration: Duration,
 }
 
@@ -235,6 +237,8 @@ mod mpris {
         metadata.set_length((!track.duration.is_zero()).then(|| to_time(track.duration)));
         let url = url::Url::from_file_path(&track.source).map_or(track.source, |url| url.to_string());
         metadata.set_url(Some(url));
+        metadata.set_artist(track.artist.map(|artist| [artist]));
+        metadata.set_art_url(track.thumbnail_url);
         metadata
     }
 

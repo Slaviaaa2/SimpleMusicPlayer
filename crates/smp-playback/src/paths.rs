@@ -46,3 +46,37 @@ pub(crate) fn try_delete(path: &Path) {
 pub(crate) fn try_delete_directory(path: &Path) {
     let _ = std::fs::remove_dir_all(path);
 }
+
+/// The cache's subdirectories. Only these are measured and cleared, never the
+/// directory around them.
+const CACHE_SECTIONS: [&str; 2] = ["yt-dlp", "transcoded"];
+
+pub fn cache_size() -> u64 {
+    fn size_of(directory: &Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .map(|entry| match entry.metadata() {
+                Ok(metadata) if metadata.is_dir() => size_of(&entry.path()),
+                Ok(metadata) => metadata.len(),
+                Err(_) => 0,
+            })
+            .sum()
+    }
+    CACHE_SECTIONS
+        .iter()
+        .map(|section| size_of(&cache_directory().join(section)))
+        .sum()
+}
+
+pub fn clear_cache() -> std::io::Result<()> {
+    for section in CACHE_SECTIONS {
+        match std::fs::remove_dir_all(cache_directory().join(section)) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+    }
+    Ok(())
+}

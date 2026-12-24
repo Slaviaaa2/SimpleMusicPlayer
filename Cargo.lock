@@ -4905,7 +4905,7 @@ dependencies = [
 
 [[package]]
 name = "smp-app"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "mpris-server",
  "raw-window-handle",
@@ -4929,7 +4929,7 @@ dependencies = [
 
 [[package]]
 name = "smp-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -4941,15 +4941,16 @@ dependencies = [
 
 [[package]]
 name = "smp-discord"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "discord-rich-presence",
+ "serde_json",
  "smp-core",
 ]
 
 [[package]]
 name = "smp-playback"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs",
  "hex",
@@ -4967,7 +4968,7 @@ dependencies = [
 
 [[package]]
 name = "smp-setup"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs",
  "reqwest",

@@ -115,7 +115,19 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 
 ## Discord Rich Presence
 
-Discord のアクティビティには、再生中の曲名が自動で表示されます。
+再生中の曲が Discord のアクティビティに表示されます。名前の下の一行表示にも曲名が出ます。
+
+URL 再生では動画のサムネイルとチャンネル名(アーティスト情報があればアーティスト名)が表示され、曲名は元の動画へのリンクになります。ローカルファイルのフォルダパスは送信しません。
+
+表示の有無や内容は下記の設定で変更できます。
+
+## 設定
+
+右側の `Settings` ボタンから開きます。変更はすぐに反映され、`settings.json`(履歴と同じ場所)に保存されます。
+
+- Discord: 表示の有無、一行表示に出す内容(曲名 / アーティスト / アプリ名)、サムネイル、元動画へのリンク、一時停止中の表示
+- 再生: 音量の記憶、既定のループモード
+- ストレージ: 取得・変換済み音声のキャッシュ容量の確認と削除
 
 ## 開発者向け
 
@@ -192,10 +204,10 @@ packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ## GitHub Release
 
 - push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
-- `v1.1.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
+- `v1.2.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v1.1.0
-git push origin main v1.1.0
+git tag v1.2.0
+git push origin main v1.2.0
 ```

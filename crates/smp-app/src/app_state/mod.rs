@@ -3,10 +3,11 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use slint::Timer;
 use smp_core::history::PlaybackHistoryService;
-use smp_core::{LoopMode, PlaybackItem};
+use smp_core::{LoopMode, PlaybackItem, Settings, SettingsStore};
 use smp_discord::DiscordPresenceService;
 use smp_playback::{FfmpegAudioCache, PlaybackController, YtDlpAudioCache};
 use tokio_util::sync::CancellationToken;
@@ -18,6 +19,7 @@ use crate::platform::WindowIntegration;
 mod dialogs;
 mod history;
 mod playback;
+mod settings;
 mod sources;
 mod view;
 
@@ -45,7 +47,11 @@ pub fn with_state(f: impl FnOnce(&mut AppState)) {
 /// Releases everything tied to the window. Must run while Slint still holds
 /// its connection to the window system.
 pub fn shutdown() {
-    STATE.with(|s| drop(s.borrow_mut().take()));
+    STATE.with(|s| {
+        if let Some(mut state) = s.borrow_mut().take() {
+            state.save_settings();
+        }
+    });
 }
 
 /// Which decision the currently visible modal dialog is asking about, so
@@ -79,6 +85,9 @@ pub struct AppState {
     /// 0-200 (100 = 0dB); above 100 libvlc software-amplifies.
     volume_percent: i32,
     is_muted: bool,
+    settings: Settings,
+    settings_store: SettingsStore,
+    volume_save_timer: Timer,
     history: PlaybackHistoryService,
     discord: DiscordPresenceService,
     media_session: MediaSession,
@@ -89,10 +98,16 @@ pub struct AppState {
     track_load_cancellation: Option<CancellationToken>,
     track_load_generation: u64,
     position_timer: Timer,
+    /// Last duration LibVLC reported; it can arrive after playback started.
+    known_duration: Duration,
 }
 
 impl AppState {
     fn new(window: slint::Weak<AppWindow>, tokio_handle: tokio::runtime::Handle) -> Self {
+        let settings_store = SettingsStore::new();
+        let settings = settings_store.load();
+        let volume_percent = if settings.remember_volume { settings.volume } else { 100 };
+
         let state = Self {
             window,
             tokio_handle,
@@ -106,8 +121,11 @@ impl AppState {
             pending_dialog: PendingDialog::None,
             loop_mode: LoopMode::All,
             has_user_loop_preference: false,
-            volume_percent: 100,
+            volume_percent,
             is_muted: false,
+            settings,
+            settings_store,
+            volume_save_timer: Timer::default(),
             history: PlaybackHistoryService::load(),
             discord: DiscordPresenceService::new(),
             media_session: MediaSession::new(),
@@ -118,8 +136,10 @@ impl AppState {
             track_load_cancellation: None,
             track_load_generation: 0,
             position_timer: Timer::default(),
+            known_duration: Duration::ZERO,
         };
         state.load_history_into_ui();
+        state.load_settings_into_ui();
         state
     }
 

@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 smp-core = { path = "../smp-core" }
 discord-rich-presence = "1.1"
+
+[dev-dependencies]
+serde_json.workspace = true

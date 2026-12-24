@@ -207,6 +207,10 @@ fn wire_callbacks(window: &AppWindow) {
         app_state::with_state(|s| s.replay_track_history(index as usize));
     });
 
+    window.on_settings_opened(|| app_state::with_state(|s| s.refresh_cache_size()));
+    window.on_settings_changed(|settings| app_state::with_state(|s| s.apply_settings(settings)));
+    window.on_clear_cache_clicked(|| app_state::with_state(|s| s.clear_cache()));
+
     window.on_dialog_confirmed(|| app_state::with_state(|s| s.dialog_confirmed()));
     window.on_dialog_cancelled(|| app_state::with_state(|s| s.dialog_cancelled()));
 

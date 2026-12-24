@@ -1,0 +1,254 @@
+import { Switch, ComboBox, ScrollView } from "std-widgets.slint";
+import { AppButton } from "controls.slint";
+
+export struct SettingsData {
+    discord-enabled: bool,
+    // Index into the combo box: title, artist, app name.
+    discord-headline: int,
+    discord-artwork: bool,
+    discord-link: bool,
+    discord-paused: bool,
+    remember-volume: bool,
+    // Index into the combo box: automatic, off, all, one.
+    default-loop: int,
+}
+
+component SectionTitle inherits Text {
+    color: #A7A7A7;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> enabled: true;
+
+    opacity: root.enabled ? 1 : 0.5;
+
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 14px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: #F3F3F3;
+                font-size: 13px;
+                overflow: elide;
+            }
+            Text {
+                text: root.description;
+                color: #A7A7A7;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+component Section inherits Rectangle {
+    background: #1B1B1B;
+    border-color: #2F2F2F;
+    border-width: 1px;
+    border-radius: 6px;
+    VerticalLayout {
+        @children
+    }
+}
+
+export component SettingsPanel inherits Rectangle {
+    in-out property <SettingsData> settings;
+    in property <string> cache-size;
+    in property <bool> can-clear-cache;
+    in property <string> version;
+    callback changed(SettingsData);
+    callback clear-cache();
+    callback close();
+
+    background: #000000B0;
+
+    // Keeps clicks away from the player behind the panel.
+    TouchArea { }
+
+    focus-scope := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            width: min(560px, root.width - 32px);
+            height: min(590px, root.height - 32px);
+            background: #161616;
+            border-color: #353535;
+            border-width: 1px;
+            border-radius: 6px;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    Text {
+                        text: "Settings";
+                        color: #F3F3F3;
+                        font-size: 18px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    AppButton {
+                        width: 76px;
+                        text: "Close";
+                        clicked => { root.close(); }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        padding-right: 12px;
+
+                        SectionTitle { text: "Discord"; }
+                        Section {
+                            SettingRow {
+                                title: "Show what I'm listening to";
+                                description: "Shares the current track on your Discord profile.";
+                                Switch {
+                                    checked: root.settings.discord-enabled;
+                                    toggled => {
+                                        root.settings.discord-enabled = self.checked;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Status text";
+                                description: "What follows \"Listening to\" under your name.";
+                                enabled: root.settings.discord-enabled;
+                                ComboBox {
+                                    width: 150px;
+                                    enabled: root.settings.discord-enabled;
+                                    model: ["Track title", "Artist", "App name"];
+                                    current-index: root.settings.discord-headline;
+                                    selected => {
+                                        root.settings.discord-headline = self.current-index;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Video thumbnail";
+                                description: "Uses the thumbnail as the activity image. URL sources only.";
+                                enabled: root.settings.discord-enabled;
+                                Switch {
+                                    enabled: root.settings.discord-enabled;
+                                    checked: root.settings.discord-artwork;
+                                    toggled => {
+                                        root.settings.discord-artwork = self.checked;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Link to the source";
+                                description: "Makes the title clickable for URL sources.";
+                                enabled: root.settings.discord-enabled;
+                                Switch {
+                                    enabled: root.settings.discord-enabled;
+                                    checked: root.settings.discord-link;
+                                    toggled => {
+                                        root.settings.discord-link = self.checked;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Keep showing while paused";
+                                description: "Otherwise the activity disappears until you resume.";
+                                enabled: root.settings.discord-enabled;
+                                Switch {
+                                    enabled: root.settings.discord-enabled;
+                                    checked: root.settings.discord-paused;
+                                    toggled => {
+                                        root.settings.discord-paused = self.checked;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 4px; }
+                        SectionTitle { text: "Playback"; }
+                        Section {
+                            SettingRow {
+                                title: "Remember volume";
+                                description: "Otherwise every start begins at 100%.";
+                                Switch {
+                                    checked: root.settings.remember-volume;
+                                    toggled => {
+                                        root.settings.remember-volume = self.checked;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Default loop mode";
+                                description: "Automatic loops everything except single tracks.";
+                                ComboBox {
+                                    width: 150px;
+                                    model: ["Automatic", "Off", "All", "One"];
+                                    current-index: root.settings.default-loop;
+                                    selected => {
+                                        root.settings.default-loop = self.current-index;
+                                        root.changed(root.settings);
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle { height: 4px; }
+                        SectionTitle { text: "Storage"; }
+                        Section {
+                            SettingRow {
+                                title: "Cached audio: " + root.cache-size;
+                                description: "Downloaded and converted tracks. Cleared ones are fetched again when played.";
+                                AppButton {
+                                    width: 76px;
+                                    text: "Clear";
+                                    enabled: root.can-clear-cache;
+                                    clicked => { root.clear-cache(); }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Simple Music Player " + root.version;
+                            color: #6E6E6E;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

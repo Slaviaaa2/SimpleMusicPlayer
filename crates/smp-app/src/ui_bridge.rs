@@ -57,6 +57,16 @@ pub fn build_queue_text(item: &PlaybackItem, current_index: usize, queue_count: 
     )
 }
 
+pub fn format_size(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    let mebibytes = bytes as f64 / MIB;
+    if mebibytes >= 1024.0 {
+        format!("{:.1} GB", mebibytes / 1024.0)
+    } else {
+        format!("{mebibytes:.0} MB")
+    }
+}
+
 pub fn format_time(total_seconds: f64) -> String {
     let seconds = total_seconds.max(0.0) as u64;
     let hours = seconds / 3600;

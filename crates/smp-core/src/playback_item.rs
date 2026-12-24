@@ -19,6 +19,9 @@ pub struct PlaybackItem {
     pub source_label: &'static str,
     pub context_text: String,
     pub display_name: String,
+    /// Known only once a URL source has been resolved.
+    pub artist: Option<String>,
+    pub thumbnail_url: Option<String>,
 }
 
 impl PlaybackItem {
@@ -48,6 +51,8 @@ impl PlaybackItem {
             source_label,
             context_text,
             display_name,
+            artist: None,
+            thumbnail_url: None,
         }
     }
 

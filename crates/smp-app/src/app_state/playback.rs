@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use slint::TimerMode;
 use smp_core::{LoopMode, get_next_index, get_previous_index, media_file_types};
+use smp_discord::NowPlaying;
 use smp_playback::{PlaybackController, PlaybackEvent};
 use tokio_util::sync::CancellationToken;
 
@@ -72,9 +73,11 @@ impl AppState {
             Ok(resolved) => {
                 let mut resolved_title = None;
                 if let Some(item) = self.queue.get_mut(index)
-                    && let Some(new_name) = &resolved.updated_display_name
+                    && let Some(metadata) = resolved.metadata
                 {
-                    item.update_display_name(Some(new_name));
+                    item.update_display_name(Some(&metadata.title));
+                    item.artist = metadata.artist;
+                    item.thumbnail_url = metadata.thumbnail_url;
                     resolved_title = Some(item.display_name.clone());
                 }
                 // The big title was set from the pre-resolve display name in
@@ -138,6 +141,10 @@ impl AppState {
                     controller.set_volume(volume);
                     controller.set_mute(muted);
                 }
+                self.known_duration = self
+                    .playback_controller
+                    .as_ref()
+                    .map_or(Duration::ZERO, |controller| controller.duration());
                 self.start_position_timer();
                 self.on_position_tick();
                 self.record_track_history();
@@ -300,6 +307,7 @@ impl AppState {
             controller.set_volume(clamped);
         }
         self.publish_session();
+        self.save_volume_soon();
     }
 
     pub fn set_muted(&mut self, muted: bool) {
@@ -365,6 +373,10 @@ impl AppState {
             });
         }
 
+        if duration != self.known_duration {
+            self.known_duration = duration;
+            self.update_discord_presence();
+        }
         self.media_session.set_position(position);
         self.publish_session();
 
@@ -399,6 +411,8 @@ impl AppState {
                 title: item.display_name.clone(),
                 context: item.context_text.clone(),
                 source: item.path.clone(),
+                thumbnail_url: item.thumbnail_url.clone(),
+                artist: item.artist.clone(),
                 duration: self
                     .playback_controller
                     .as_ref()
@@ -416,27 +430,24 @@ impl AppState {
         });
     }
 
-    fn update_discord_presence(&mut self) {
-        if self.current_index < 0 || (self.current_index as usize) >= self.queue.len() {
+    pub(super) fn update_discord_presence(&mut self) {
+        let Some(item) = self.current_item().filter(|_| self.is_media_loaded).cloned() else {
             self.discord.clear();
             return;
-        }
+        };
 
-        let position = self
-            .playback_controller
-            .as_ref()
-            .map_or(Duration::ZERO, |c| c.position());
-        let duration = self
-            .playback_controller
-            .as_ref()
-            .map_or(Duration::ZERO, |c| c.duration());
-        let index = self.current_index as usize;
-        let total = self.queue.len();
-        let is_playing = self.is_playing;
-        let item = self.queue[index].clone();
-
-        self.discord
-            .set_now_playing(&item, index, total, is_playing, position, duration);
+        let controller = self.playback_controller.as_ref();
+        self.discord.update(
+            &NowPlaying {
+                item: &item,
+                queue_index: self.current_index as usize,
+                queue_len: self.queue.len(),
+                is_playing: self.is_playing,
+                position: controller.map_or(Duration::ZERO, |c| c.position()),
+                duration: controller.map_or(Duration::ZERO, |c| c.duration()),
+            },
+            &self.settings.discord,
+        );
     }
 
     fn handle_playback_failure(&mut self, message: String) {
@@ -472,11 +483,11 @@ impl AppState {
             return;
         }
 
-        let default_mode = if self.queue.len() == 1 && !self.queue[0].is_album_source {
-            LoopMode::None
-        } else {
-            LoopMode::All
-        };
+        let is_single_track = self.queue.len() == 1 && !self.queue[0].is_album_source;
+        let default_mode =
+            self.settings
+                .default_loop_mode
+                .unwrap_or(if is_single_track { LoopMode::None } else { LoopMode::All });
 
         if self.loop_mode != default_mode {
             self.loop_mode = default_mode;

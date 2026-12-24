@@ -22,9 +22,16 @@ impl fmt::Display for ResolveError {
     }
 }
 
+pub struct SourceMetadata {
+    pub title: String,
+    pub artist: Option<String>,
+    pub thumbnail_url: Option<String>,
+}
+
 pub struct ResolvedPlayback {
     pub playback_path: String,
-    pub updated_display_name: Option<String>,
+    /// What the site says about a URL source.
+    pub metadata: Option<SourceMetadata>,
     pub queue_info_override: Option<String>,
 }
 
@@ -105,7 +112,11 @@ pub async fn resolve_playback_path(
 
         return Ok(ResolvedPlayback {
             playback_path,
-            updated_display_name: Some(cached.title),
+            metadata: Some(SourceMetadata {
+                title: cached.title,
+                artist: cached.artist,
+                thumbnail_url: cached.thumbnail_url,
+            }),
             queue_info_override: Some(queue_info),
         });
     }
@@ -129,7 +140,7 @@ pub async fn resolve_playback_path(
 
     Ok(ResolvedPlayback {
         playback_path,
-        updated_display_name: None,
+        metadata: None,
         queue_info_override: None,
     })
 }

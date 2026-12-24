@@ -21,6 +21,7 @@ impl AppState {
         self.update_loop_button();
 
         if sources.is_empty() {
+            self.apply_default_loop_mode_for_queue();
             self.refresh_ui();
             return;
         }

@@ -39,6 +39,8 @@ impl std::error::Error for YtDlpError {}
 pub struct CachedAudioResult {
     pub file_path: String,
     pub title: String,
+    pub artist: Option<String>,
+    pub thumbnail_url: Option<String>,
     pub source_url: String,
     pub was_cached: bool,
 }
@@ -59,12 +61,32 @@ pub struct YtDlpPlaylistResult {
 struct CachedAudioEntry {
     url: String,
     title: String,
+    // Absent from entries written before 1.2.
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    thumbnail_url: Option<String>,
+}
+
+impl CachedAudioEntry {
+    fn into_result(self, file_path: String, was_cached: bool) -> CachedAudioResult {
+        CachedAudioResult {
+            file_path,
+            title: self.title,
+            artist: self.artist,
+            thumbnail_url: self.thumbnail_url.or_else(|| youtube_thumbnail_url(&self.url)),
+            source_url: self.url,
+            was_cached,
+        }
+    }
 }
 
 #[derive(Default)]
 struct YtDlpMetadata {
     id: Option<String>,
     title: Option<String>,
+    artist: Option<String>,
+    thumbnail_url: Option<String>,
 }
 
 struct YtDlpProcessResult {
@@ -214,15 +236,13 @@ impl YtDlpAudioCache {
 
         let metadata_path = entry_directory.join(METADATA_FILE_NAME);
         if let Some(cached_file_path) = find_downloaded_file(&entry_directory) {
-            let cached_entry = read_metadata(&metadata_path);
-            return Ok(CachedAudioResult {
-                file_path: cached_file_path,
-                title: cached_entry
-                    .map(|entry| entry.title)
-                    .unwrap_or_else(|| normalized_url.clone()),
-                source_url: normalized_url,
-                was_cached: true,
+            let entry = read_metadata(&metadata_path).unwrap_or_else(|| CachedAudioEntry {
+                title: normalized_url.clone(),
+                url: normalized_url,
+                artist: None,
+                thumbnail_url: None,
             });
+            return Ok(entry.into_result(cached_file_path, true));
         }
 
         let mut metadata_result = self.get_metadata(&normalized_url, cancellation).await?;
@@ -254,24 +274,19 @@ impl YtDlpAudioCache {
             cleanup_downloaded_files(&entry_directory, Some(id));
         }
 
-        let title = metadata_result.metadata.title.unwrap_or_else(|| normalized_url.clone());
+        let metadata = metadata_result.metadata;
+        let entry = CachedAudioEntry {
+            title: metadata.title.unwrap_or_else(|| normalized_url.clone()),
+            url: normalized_url.clone(),
+            artist: metadata.artist,
+            thumbnail_url: metadata.thumbnail_url,
+        };
         let first_attempt = self
             .download_to_cache(&normalized_url, &entry_directory, cancellation)
             .await?;
         if let Some(file_path) = first_attempt.file_path {
-            write_metadata(
-                &metadata_path,
-                &CachedAudioEntry {
-                    url: normalized_url.clone(),
-                    title: title.clone(),
-                },
-            );
-            return Ok(CachedAudioResult {
-                file_path,
-                title,
-                source_url: normalized_url,
-                was_cached: false,
-            });
+            write_metadata(&metadata_path, &entry);
+            return Ok(entry.into_result(file_path, false));
         }
 
         cleanup_downloaded_files(&entry_directory, None);
@@ -282,19 +297,8 @@ impl YtDlpAudioCache {
                 .download_to_cache(&normalized_url, &entry_directory, cancellation)
                 .await?;
             if let Some(file_path) = retry_attempt.file_path {
-                write_metadata(
-                    &metadata_path,
-                    &CachedAudioEntry {
-                        url: normalized_url.clone(),
-                        title: title.clone(),
-                    },
-                );
-                return Ok(CachedAudioResult {
-                    file_path,
-                    title,
-                    source_url: normalized_url,
-                    was_cached: false,
-                });
+                write_metadata(&metadata_path, &entry);
+                return Ok(entry.into_result(file_path, false));
             }
 
             cleanup_downloaded_files(&entry_directory, None);
@@ -636,7 +640,42 @@ fn parse_metadata(stdout: &str) -> YtDlpMetadata {
     YtDlpMetadata {
         id: value.get("id").and_then(|v| v.as_str()).map(str::to_string),
         title: value.get("title").and_then(|v| v.as_str()).map(str::to_string),
+        artist: parse_artist(&value),
+        thumbnail_url: non_blank_str(&value, "thumbnail"),
     }
+}
+
+/// Music metadata when the site has it, otherwise whoever published it.
+fn parse_artist(value: &serde_json::Value) -> Option<String> {
+    let artists = value.get("artists").and_then(|v| v.as_array()).map(|artists| {
+        let names: Vec<&str> = artists.iter().filter_map(|artist| artist.as_str()).collect();
+        names.join(", ")
+    });
+    artists
+        .filter(|names| !names.trim().is_empty())
+        .or_else(|| {
+            ["artist", "channel", "uploader"]
+                .iter()
+                .find_map(|key| non_blank_str(value, key))
+        })
+        // YouTube's auto-generated artist channels.
+        .map(|name| name.trim_end_matches(" - Topic").to_string())
+}
+
+/// YouTube serves thumbnails at a fixed address, which covers entries that
+/// were cached before thumbnails were recorded.
+fn youtube_thumbnail_url(source_url: &str) -> Option<String> {
+    if !is_likely_youtube_url(source_url) {
+        return None;
+    }
+    let url = Url::parse(source_url).ok()?;
+    let id = url
+        .query_pairs()
+        .find(|(key, _)| key == "v")
+        .map(|(_, id)| id.into_owned())
+        .or_else(|| url.path_segments()?.next_back().map(str::to_string))?;
+    let is_video_id = id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    is_video_id.then(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
 fn parse_playlist_metadata(source_url: &str, stdout: &str) -> YtDlpPlaylistResult {
@@ -786,6 +825,33 @@ mod tests {
         let metadata = parse_metadata(r#"{"id":"abc123","title":"My Song"}"#);
         assert_eq!(metadata.id.as_deref(), Some("abc123"));
         assert_eq!(metadata.title.as_deref(), Some("My Song"));
+    }
+
+    #[test]
+    fn parse_metadata_prefers_artists_over_the_channel() {
+        let metadata =
+            parse_metadata(r#"{"artists":["A","B"],"channel":"Someone","thumbnail":"https://i.ytimg.com/x.webp"}"#);
+        assert_eq!(metadata.artist.as_deref(), Some("A, B"));
+        assert_eq!(metadata.thumbnail_url.as_deref(), Some("https://i.ytimg.com/x.webp"));
+
+        let metadata = parse_metadata(r#"{"artists":null,"artist":null,"channel":"Aimer - Topic"}"#);
+        assert_eq!(metadata.artist.as_deref(), Some("Aimer"));
+    }
+
+    #[test]
+    fn entries_cached_by_older_versions_still_get_a_youtube_thumbnail() {
+        let load = |url: &str| {
+            let json = format!(r#"{{"Url":"{url}","Title":"T"}}"#);
+            let entry: CachedAudioEntry = serde_json::from_str(&json).unwrap();
+            entry.into_result("audio.mp3".to_string(), true).thumbnail_url
+        };
+        let expected = Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".to_string());
+
+        assert_eq!(load("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5"), expected);
+        assert_eq!(load("https://youtu.be/dQw4w9WgXcQ"), expected);
+        assert_eq!(load("https://www.youtube.com/shorts/dQw4w9WgXcQ"), expected);
+        assert_eq!(load("https://example.com/watch?v=dQw4w9WgXcQ"), None);
+        assert_eq!(load("https://www.youtube.com/@channel"), None);
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod ytdlp_cache;
 pub use external_process::{ExternalProcessResult, ExternalProcessRunner, RunError};
 pub use ffmpeg_cache::{FfmpegAudioCache, FfmpegCacheError};
 pub use js_runtime_resolver::{JavaScriptRuntimeSelection, resolve_for_ytdlp, supported_runtime_display_text};
+pub use paths::{cache_size, clear_cache};
 pub use playback_controller::{PlaybackController, PlaybackEvent};
 pub use tool_path_resolver::{ToolResolution, ToolResolutionSource, resolve_executable_path, resolve_tool};
 pub use ytdlp_cache::{CachedAudioResult, YtDlpAudioCache, YtDlpError, YtDlpPlaylistEntry, YtDlpPlaylistResult};

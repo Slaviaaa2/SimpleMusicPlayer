@@ -1,4 +1,8 @@
 import { TabWidget, ListView, Palette } from "std-widgets.slint";
+import { AppButton } from "controls.slint";
+import { SettingsData, SettingsPanel } from "settings-panel.slint";
+
+export { SettingsData }
 
 export struct QueueItemData {
     source-label: string,
@@ -33,39 +37,6 @@ component Badge inherits Rectangle {
         font-size: 12px;
         x: 8px;
         y: (parent.height - self.height) / 2;
-    }
-}
-
-component AppButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary: false;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    height: 34px;
-    background: root.primary
-        ? (touch.pressed ? #2E6BE0 : touch.has-hover ? #4A87FF : #3A7AFE)
-        : (touch.pressed ? #303030 : touch.has-hover ? #2E2E2E : #262626);
-    border-color: root.primary ? #3A7AFE : (touch.has-hover ? #4A4A4A : #3A3A3A);
-    border-width: 1px;
-    border-radius: 4px;
-    opacity: root.enabled ? 1.0 : 0.5;
-    animate background { duration: 80ms; }
-
-    Text {
-        text: root.text;
-        color: #F3F3F3;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: 100%;
-        height: 100%;
-    }
-
-    touch := TouchArea {
-        width: 100%;
-        height: 100%;
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
     }
 }
 
@@ -608,6 +579,14 @@ export component AppWindow inherits Window {
     callback dialog-confirmed();
     callback dialog-cancelled();
 
+    in-out property <bool> settings-visible: false;
+    in-out property <SettingsData> settings;
+    in property <string> cache-size-text;
+    in property <string> app-version;
+    callback settings-opened();
+    callback settings-changed(SettingsData);
+    callback clear-cache-clicked();
+
     callback open-clicked();
     callback add-album-clicked();
     callback reverse-queue-clicked();
@@ -835,7 +814,6 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-top: 12px;
                 spacing: 10px;
-                alignment: start;
 
                 VerticalLayout {
                     alignment: center;
@@ -879,6 +857,15 @@ export component AppWindow inherits Window {
                             color: root.volume-text-color;
                             font-size: 12px;
                         }
+                    }
+                }
+                Rectangle { }
+                AppButton {
+                    width: 84px;
+                    text: "Settings";
+                    clicked => {
+                        root.settings-visible = true;
+                        root.settings-opened();
                     }
                 }
             }
@@ -967,6 +954,21 @@ export component AppWindow inherits Window {
                     horizontal-alignment: center;
                 }
             }
+        }
+    }
+
+    if root.settings-visible : SettingsPanel {
+        width: 100%;
+        height: 100%;
+        settings <=> root.settings;
+        cache-size: root.cache-size-text;
+        can-clear-cache: root.is-open-enabled && !root.is-preparation-visible;
+        version: root.app-version;
+        changed(settings) => { root.settings-changed(settings); }
+        clear-cache => { root.clear-cache-clicked(); }
+        close => {
+            root.settings-visible = false;
+            shortcuts.focus();
         }
     }
 
