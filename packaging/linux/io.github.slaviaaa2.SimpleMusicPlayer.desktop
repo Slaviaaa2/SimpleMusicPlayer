@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Simple Music Player
+GenericName=Music Player
+GenericName[ja]=音楽プレイヤー
+Comment=Play local files, album folders and URLs
+Comment[ja]=ローカル音楽・アルバムフォルダ・URL を再生
+Exec=simple-music-player %U
+Icon=io.github.slaviaaa2.SimpleMusicPlayer
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.slaviaaa2.SimpleMusicPlayer
+SingleMainWindow=true
+Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;player;album;youtube;音楽;
+MimeType=audio/mpeg;audio/x-wav;audio/vnd.wave;audio/aac;audio/mp4;audio/x-m4a;audio/flac;audio/x-flac;audio/x-ms-wma;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;video/mp4;video/x-m4v;video/quicktime;video/x-ms-wmv;video/x-msvideo;video/vnd.avi;video/x-matroska;video/webm;

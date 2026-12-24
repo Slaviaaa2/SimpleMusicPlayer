@@ -2,7 +2,7 @@
 
 ローカル音楽、アルバムフォルダ、動画付き音声ファイル、URL 再生を 1 つのウィンドウで扱えるデスクトッププレイヤーです。`Rust + Slint + libVLC` 製で、軽量・高速に動作します。
 
-> v0.6 で C# (Avalonia + .NET) から Rust へ全面的に書き直しました。UI・機能・データ(再生履歴など)は旧バージョンと互換です。
+> v1.0 で C# (Avalonia + .NET) から Rust へ全面的に書き直しました。UI・機能・データ(再生履歴など)は旧バージョンと互換です。
 
 ## できること
 
@@ -10,16 +10,17 @@
 - `mp4` `mov` `wmv` `mkv` `webm` などの音声トラック再生
 - フォルダをアルバムとしてまとめて読み込み
 - URL / ファイルパス / フォルダパスを同じ入力欄から追加
-- ドラッグアンドドロップでファイルやフォルダを追加(Windows)
+- ドラッグアンドドロップでファイルやフォルダを追加(Windows / Linux の Wayland セッション)
 - 最近再生したアルバム / 曲の履歴
 - `yt-dlp` による URL 音声取得とキャッシュ
 - `ffmpeg` による変換とキャッシュ
 - Discord Rich Presence
+- メディアキーやデスクトップのメディア操作に対応(Linux / MPRIS)
 
 ## 対応 OS
 
 - Windows(メインターゲット。ドラッグ&ドロップ・初回セットアップ・アンインストール対応)
-- Linux(バイナリ配布あり。システムの libvlc が必要)
+- Linux(コマンド 1 行でインストール。システムの libvlc が必要)
 - macOS(ソースビルドのみ。libvlc を pkg-config で解決できる環境が必要 — 公式バイナリ配布は現在準備中)
 
 ## 導入ガイド
@@ -51,18 +52,38 @@
 - `--remove-bundled-tools`: 同梱ダウンロード済みツールを削除
 - `--remove-app-directory`: 展開フォルダ自体も削除
 
-### Linux / macOS
+### Linux
 
-必要な外部ツールは次のどちらかで解決してください。
+先に VLC(libvlc)を入れてください。
 
-- `PATH` に `yt-dlp` `ffmpeg` と JS runtime (`deno` `node` `bun` `qjs`) を入れる
-- 展開フォルダ配下の `tools/` に置く(例: `tools/yt-dlp/yt-dlp`)
-
-Linux では `libvlc` 本体はシステム側で入れておく前提です。例:
-
-- Debian / Ubuntu: `sudo apt install vlc libvlc-dev`
-- Arch: `sudo pacman -S vlc`
+- Arch: `sudo pacman -S vlc vlc-plugins-all`
+- Debian / Ubuntu: `sudo apt install vlc`
 - Fedora: `sudo dnf install vlc`
+
+続けて次を実行します。root 権限は不要で、ホームディレクトリ以下だけに入ります。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/install.sh | bash
+```
+
+インストーラーは次を行います。
+
+- 最新リリースのバイナリを `~/.local/bin/simple-music-player` に配置(合うバイナリがなければ `main` をソースからビルド。その場合は Rust と libvlc の開発用ヘッダーが必要)
+- アプリメニューへの登録(`.desktop`・アイコン・対応形式の関連付け候補)。既定のアプリの設定は書き換えません
+- Dolphin のフォルダ右クリックメニューに「Simple Music Player で再生」を追加
+- `yt-dlp` と JavaScript runtime が見つからなければ `~/.local/share/SimpleMusicPlayer/tools/` へダウンロード(`--no-tools` で省略)
+
+更新は同じコマンドの再実行です。clone したリポジトリや展開したリリースの中で `./install.sh` を実行すると、その中身がインストールされます。
+
+アンインストール(`--purge` を付けると再生履歴とキャッシュも削除):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/install.sh | bash -s -- --uninstall
+```
+
+### macOS
+
+ソースからビルドし、`yt-dlp` `ffmpeg` と JS runtime (`deno` `node` `bun` `qjs`) を `PATH` に入れてください。
 
 ### 何をすれば再生できるか
 
@@ -90,7 +111,7 @@ Linux では `libvlc` 本体はシステム側で入れておく前提です。�
 - URL 再生には `yt-dlp` が必要です。
 - YouTube 系 URL を安定して再生するには JavaScript runtime (`deno` `node` `bun` `qjs`) も必要です。
 - `webm` `mkv` `opus` などの変換には `ffmpeg` が必要です。
-- 取得済み音声は `cache/yt-dlp/`、変換済み音声は `cache/transcoded/` に保存されます。
+- 取得済み音声は `yt-dlp/`、変換済み音声は `transcoded/` としてキャッシュされます。場所は Windows ではアプリフォルダの `cache/`、Linux では `~/.cache/SimpleMusicPlayer/` です。
 
 ## Discord Rich Presence
 
@@ -102,7 +123,7 @@ Discord のアクティビティには、再生中の曲名が自動で表示さ
 
 - Rust (stable)
 - Windows: Visual Studio Build Tools(vlc-rs が libvlc.dll からインポートライブラリを生成するのに `dumpbin`/`lib` を使用)+ 下記の libvlc ランタイム
-- Linux: `libvlc-dev` と `pkg-config`
+- Linux: `libvlc-dev` `libfontconfig1-dev` `libxkbcommon-dev` と `pkg-config`(Debian / Ubuntu のパッケージ名)
 
 ### Windows での初回セットアップ
 
@@ -136,7 +157,8 @@ cargo run -p smp-app -- "D:\Music\track1.mp3" "https://www.youtube.com/watch?v=d
 - `--shuffle`: 読み込み時にシャッフル
 - `--index <n>`: 開始トラック番号。`0` 始まり
 - `--loop none|all|one`: 初期ループモード
-- 位置引数: ローカルファイル / フォルダ / `http(s)` URL
+- `--help` / `--version`: 使い方 / バージョンの表示
+- 位置引数: ローカルファイル / フォルダ / `http(s)` URL / `file://` URI
 
 ### テスト
 
@@ -161,14 +183,19 @@ crates/
   smp-discord/    Discord Rich Presence
   smp-setup/      Windows: ショートカット・PATH・レジストリ・ツールDL・アンインストール
   smp-app/        Slint UI + 状態管理(バイナリ本体)
+    app_state/      再生・キュー・履歴・ダイアログの状態と操作
+    platform/       ドロップ受け取りとウィンドウの前面化(Windows / Wayland)
+    media_session   MPRIS(Linux)
+packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ```
 
 ## GitHub Release
 
-- GitHub Actions は `v0.6.0` のようなタグ push で `win-x64` `linux-x64` をビルドし、それぞれ zip を Release に添付します。
+- push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
+- `v1.1.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v0.6.0
-git push origin main v0.6.0
+git tag v1.1.0
+git push origin main v1.1.0
 ```

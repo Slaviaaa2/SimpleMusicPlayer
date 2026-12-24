@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=playAlbum;
+
+[Desktop Action playAlbum]
+Name=Play in Simple Music Player
+Name[ja]=Simple Music Player で再生
+Icon=io.github.slaviaaa2.SimpleMusicPlayer
+Exec=simple-music-player %f
