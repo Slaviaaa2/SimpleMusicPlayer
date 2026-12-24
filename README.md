@@ -11,6 +11,7 @@
 - フォルダをアルバムとしてまとめて読み込み
 - URL / ファイルパス / フォルダパスを同じ入力欄から追加
 - ドラッグアンドドロップでファイルやフォルダを追加(Windows / Linux の Wayland セッション)
+- YouTube のプレイリストとミックスリストの再生(ミックスは終わりなく続きます)
 - 最近再生したアルバム / 曲の履歴
 - `yt-dlp` による URL 音声取得とキャッシュ
 - `ffmpeg` による変換とキャッシュ
@@ -110,6 +111,9 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 
 - URL 再生には `yt-dlp` が必要です。
 - YouTube 系 URL を安定して再生するには JavaScript runtime (`deno` `node` `bun` `qjs`) も必要です。
+- YouTube のプレイリスト(`/playlist?list=...`)とミックスリスト(`list=RD...` を含む URL)は、入力欄に貼ると全曲がキューに入ります。
+- ミックスリストは YouTube がその都度生成するもので、同じ URL でも並びは毎回変わります。残りが 5 曲以下になると続きを取得し、キューにない曲だけを追加します。ログインが必要な「マイミックス」は、リンク先の動画から始まるミックスで代用します。
+- URL の曲を再生している間に次の曲を先に取得するので、曲間で待たされません。
 - `webm` `mkv` `opus` などの変換には `ffmpeg` が必要です。
 - 取得済み音声は `yt-dlp/`、変換済み音声は `transcoded/` としてキャッシュされます。場所は Windows ではアプリフォルダの `cache/`、Linux では `~/.cache/SimpleMusicPlayer/` です。
 
@@ -204,10 +208,10 @@ packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ## GitHub Release
 
 - push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
-- `v1.2.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
+- `v1.3.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v1.2.0
-git push origin main v1.2.0
+git tag v1.3.0
+git push origin main v1.3.0
 ```

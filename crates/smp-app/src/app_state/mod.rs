@@ -18,6 +18,7 @@ use crate::platform::WindowIntegration;
 
 mod dialogs;
 mod history;
+mod mix;
 mod playback;
 mod settings;
 mod sources;
@@ -88,6 +89,9 @@ pub struct AppState {
     settings: Settings,
     settings_store: SettingsStore,
     volume_save_timer: Timer,
+    mix: Option<mix::MixSession>,
+    /// URL being downloaded ahead of time.
+    prefetch: Option<(String, CancellationToken)>,
     history: PlaybackHistoryService,
     discord: DiscordPresenceService,
     media_session: MediaSession,
@@ -126,6 +130,8 @@ impl AppState {
             settings,
             settings_store,
             volume_save_timer: Timer::default(),
+            mix: None,
+            prefetch: None,
             history: PlaybackHistoryService::load(),
             discord: DiscordPresenceService::new(),
             media_session: MediaSession::new(),

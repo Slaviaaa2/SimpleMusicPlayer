@@ -65,6 +65,8 @@ impl AppState {
 
         let queue_summary = if queue_len == 0 {
             "0 queued".to_string()
+        } else if self.mix.is_some() {
+            format!("{queue_len} queued, endless mix")
         } else {
             format!("{queue_len} queued")
         };

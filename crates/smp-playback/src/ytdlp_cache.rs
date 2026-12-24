@@ -14,9 +14,12 @@ use crate::external_process::{ExternalProcessRunner, RunError};
 use crate::js_runtime_resolver::{self, JavaScriptRuntimeSelection};
 use crate::paths::{cache_directory, is_usable_file, try_delete, try_delete_directory};
 use crate::tool_path_resolver;
+use crate::youtube_mix::{YouTubeMix, youtube_video_id};
 
 const DOWNLOAD_FILE_PREFIX: &str = "audio";
 const METADATA_FILE_NAME: &str = "entry.json";
+/// Enough to find new tracks behind the overlap; one request takes seconds.
+const MIX_FETCH_LENGTH: usize = 50;
 const NOT_AVAILABLE_MESSAGE: &str = "yt-dlp was not found in PATH or the bundled tools directory.";
 
 #[derive(Debug)]
@@ -169,9 +172,45 @@ impl YtDlpAudioCache {
         url.path().eq_ignore_ascii_case("/playlist")
     }
 
+    /// Whether the URL stands for a list of tracks rather than one.
+    pub fn is_playlist_url(&self, source: &str) -> bool {
+        YouTubeMix::from_url(source).is_some() || self.is_youtube_playlist_page_url(source)
+    }
+
+    /// Fetches the next stretch of a mix. The result usually overlaps with
+    /// what was fetched before.
+    pub async fn get_mix(
+        &self,
+        mix: &YouTubeMix,
+        cancellation: &CancellationToken,
+    ) -> Result<YtDlpPlaylistResult, YtDlpError> {
+        let url = mix.url();
+        match self.fetch_playlist(&url, Some(MIX_FETCH_LENGTH), cancellation).await {
+            // Personal mixes ("My Mix") need a login. The video's own mix is
+            // the closest thing available without one.
+            Err(YtDlpError::Message(message)) => match YouTubeMix::started_by(&url).filter(|own| own != mix) {
+                Some(own) => {
+                    self.fetch_playlist(&own.url(), Some(MIX_FETCH_LENGTH), cancellation)
+                        .await
+                }
+                None => Err(YtDlpError::Message(message)),
+            },
+            result => result,
+        }
+    }
+
     pub async fn get_playlist(
         &self,
         source_url: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<YtDlpPlaylistResult, YtDlpError> {
+        self.fetch_playlist(source_url, None, cancellation).await
+    }
+
+    async fn fetch_playlist(
+        &self,
+        source_url: &str,
+        limit: Option<usize>,
         cancellation: &CancellationToken,
     ) -> Result<YtDlpPlaylistResult, YtDlpError> {
         if !self.is_available() {
@@ -179,12 +218,12 @@ impl YtDlpAudioCache {
         }
 
         let normalized_url = normalize_url(source_url)?;
-        let mut playlist_result = self.get_playlist_metadata(&normalized_url, cancellation).await?;
+        let mut playlist_result = self.get_playlist_metadata(&normalized_url, limit, cancellation).await?;
 
         if !playlist_result.success {
             let update_result = if is_likely_youtube_url(&normalized_url) && self.has_supported_javascript_runtime() {
                 let update_result = self.try_update_ytdlp(cancellation).await?;
-                playlist_result = self.get_playlist_metadata(&normalized_url, cancellation).await?;
+                playlist_result = self.get_playlist_metadata(&normalized_url, limit, cancellation).await?;
                 update_result
             } else {
                 None
@@ -348,9 +387,14 @@ impl YtDlpAudioCache {
     async fn get_playlist_metadata(
         &self,
         normalized_url: &str,
+        limit: Option<usize>,
         cancellation: &CancellationToken,
     ) -> Result<PlaylistMetadataOutcome, YtDlpError> {
         let mut args = vec!["--flat-playlist".to_string(), "--dump-single-json".to_string()];
+        if let Some(limit) = limit {
+            args.push("--playlist-items".to_string());
+            args.push(format!("1:{limit}"));
+        }
         self.add_common_network_arguments(&mut args, normalized_url);
         args.push(normalized_url.to_string());
 
@@ -665,17 +709,7 @@ fn parse_artist(value: &serde_json::Value) -> Option<String> {
 /// YouTube serves thumbnails at a fixed address, which covers entries that
 /// were cached before thumbnails were recorded.
 fn youtube_thumbnail_url(source_url: &str) -> Option<String> {
-    if !is_likely_youtube_url(source_url) {
-        return None;
-    }
-    let url = Url::parse(source_url).ok()?;
-    let id = url
-        .query_pairs()
-        .find(|(key, _)| key == "v")
-        .map(|(_, id)| id.into_owned())
-        .or_else(|| url.path_segments()?.next_back().map(str::to_string))?;
-    let is_video_id = id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    is_video_id.then(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
+    youtube_video_id(source_url).map(|id| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
 }
 
 fn parse_playlist_metadata(source_url: &str, stdout: &str) -> YtDlpPlaylistResult {
@@ -743,7 +777,7 @@ fn non_blank_str(value: &serde_json::Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn is_likely_youtube_url(source_url: &str) -> bool {
+pub(crate) fn is_likely_youtube_url(source_url: &str) -> bool {
     let Ok(url) = Url::parse(source_url) else {
         return false;
     };

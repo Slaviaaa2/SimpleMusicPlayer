@@ -71,7 +71,7 @@ impl ExternalProcessRunner {
         command.process_group(0);
 
         let mut child = command.spawn().map_err(RunError::Io)?;
-        let pid = child.id();
+        let mut tree = ProcessTree { pid: child.id() };
 
         let mut stdout_pipe = child.stdout.take().expect("stdout was piped");
         let mut stderr_pipe = child.stderr.take().expect("stderr was piped");
@@ -89,6 +89,7 @@ impl ExternalProcessRunner {
 
         tokio::select! {
             status = child.wait() => {
+                tree.pid = None;
                 let status = status.map_err(RunError::Io)?;
                 let stdout = stdout_task.await.unwrap_or_default();
                 let stderr = stderr_task.await.unwrap_or_default();
@@ -99,14 +100,26 @@ impl ExternalProcessRunner {
                 })
             }
             _ = cancellation.cancelled() => {
-                if let Some(pid) = pid {
-                    kill_tree(pid);
-                }
+                drop(tree);
                 let _ = child.kill().await;
                 let _ = stdout_task.await;
                 let _ = stderr_task.await;
                 Err(RunError::Cancelled)
             }
+        }
+    }
+}
+
+/// Kills the process unless it has finished, including when `run` itself is
+/// dropped because the application is exiting.
+struct ProcessTree {
+    pid: Option<u32>,
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            kill_tree(pid);
         }
     }
 }
@@ -164,6 +177,20 @@ mod tests {
             .await;
 
         assert!(matches!(result, Err(RunError::Cancelled)));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_run_kills_the_process() {
+        let marker = std::env::temp_dir().join(format!("smp-playback-drop-{}", std::process::id()));
+        let script = format!("sleep 1; touch '{}'", marker.display());
+        let runner = ExternalProcessRunner::new();
+        let cancellation = CancellationToken::new();
+        let run = runner.run("sh", ["-c", script.as_str()], None, &cancellation);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(200), run).await;
+
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        assert!(!marker.exists());
     }
 
     /// yt-dlp runs ffmpeg as a child. If that survived, it would keep the

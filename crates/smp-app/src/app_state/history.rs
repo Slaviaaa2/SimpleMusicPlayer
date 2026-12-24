@@ -37,8 +37,8 @@ impl AppState {
             return;
         };
 
-        if self.ytdlp.is_youtube_playlist_page_url(&entry.album_path) {
-            self.add_youtube_playlist_source(entry.album_path, false);
+        if self.ytdlp.is_playlist_url(&entry.album_path) {
+            self.add_youtube_playlist_source(entry.album_path, false, true);
             return;
         }
 

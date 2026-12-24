@@ -2,9 +2,10 @@ use std::path::Path;
 
 use slint::ComponentHandle;
 use smp_core::{LoopMode, PlaybackItem, media_file_types, source_collector};
-use smp_playback::YtDlpPlaylistResult;
+use smp_playback::{YouTubeMix, YtDlpPlaylistResult};
 use tokio_util::sync::CancellationToken;
 
+use super::mix::MixSession;
 use super::{AppState, with_state};
 
 impl AppState {
@@ -23,6 +24,10 @@ impl AppState {
         if sources.is_empty() {
             self.apply_default_loop_mode_for_queue();
             self.refresh_ui();
+            return;
+        }
+
+        if self.add_if_playlist(&sources, false, true) {
             return;
         }
 
@@ -105,6 +110,7 @@ impl AppState {
             self.cancel_track_preparation();
             self.stop_playback(true);
             self.queue.clear();
+            self.mix = None;
             self.current_index = if items.is_empty() { -1 } else { 0 };
         }
         self.queue.extend_from_slice(items);
@@ -133,6 +139,9 @@ impl AppState {
         }
 
         let append = !self.queue.is_empty();
+        if self.add_if_playlist(&paths, append, true) {
+            return;
+        }
         self.add_sources_async(paths, append, false, move |state, added| {
             if !added.is_empty() {
                 let start_index = if append { state.queue.len() - added.len() } else { 0 };
@@ -142,7 +151,7 @@ impl AppState {
     }
 
     pub fn handle_dropped_paths(&mut self, paths: Vec<String>) {
-        if self.is_busy || paths.is_empty() {
+        if self.is_busy || paths.is_empty() || self.add_if_playlist(&paths, false, true) {
             return;
         }
 
@@ -264,8 +273,9 @@ impl AppState {
 
         self.with_window(|w| w.set_source_input("".into()));
 
-        if self.ytdlp.is_youtube_playlist_page_url(&source) {
-            self.add_youtube_playlist_source(source, !self.queue.is_empty());
+        if self.ytdlp.is_playlist_url(&source) {
+            let append = !self.queue.is_empty();
+            self.add_youtube_playlist_source(source, append, !append);
             return;
         }
 
@@ -279,7 +289,18 @@ impl AppState {
         });
     }
 
-    pub(super) fn add_youtube_playlist_source(&mut self, playlist_url: String, append: bool) {
+    /// Handles a lone playlist or mix link; those need a request to expand.
+    fn add_if_playlist(&mut self, sources: &[String], append: bool, start: bool) -> bool {
+        match sources {
+            [source] if self.ytdlp.is_playlist_url(source) => {
+                self.add_youtube_playlist_source(source.clone(), append, start);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn add_youtube_playlist_source(&mut self, playlist_url: String, append: bool, start: bool) {
         if self.is_busy {
             return;
         }
@@ -291,9 +312,13 @@ impl AppState {
         let cancellation = CancellationToken::new();
 
         self.tokio_handle.spawn(async move {
-            let result = ytdlp.get_playlist(&playlist_url, &cancellation).await;
+            let mix = YouTubeMix::from_url(&playlist_url);
+            let result = match &mix {
+                Some(mix) => ytdlp.get_mix(mix, &cancellation).await,
+                None => ytdlp.get_playlist(&playlist_url, &cancellation).await,
+            };
             let _ = slint::invoke_from_event_loop(move || {
-                with_state(|state| state.handle_playlist_resolved(append, result));
+                with_state(|state| state.handle_playlist_resolved(append, start, result));
             });
         });
     }
@@ -301,6 +326,7 @@ impl AppState {
     fn handle_playlist_resolved(
         &mut self,
         append: bool,
+        start: bool,
         result: Result<YtDlpPlaylistResult, smp_playback::YtDlpError>,
     ) {
         self.is_busy = false;
@@ -321,7 +347,11 @@ impl AppState {
             .map(|entry| PlaybackItem::from_playlist_track(entry.url.clone(), &playlist.title, entry.title.clone()))
             .collect();
 
+        let first_added = if append { self.queue.len() } else { 0 };
         self.enqueue(&added_items, append);
+        if let Some(mix) = YouTubeMix::from_url(&playlist.url) {
+            self.mix = MixSession::new(&mix, playlist.title.clone(), &added_items);
+        }
         self.history
             .record_album(&playlist.url, added_items.len() as i32, Some(&playlist.title));
         self.load_history_into_ui();
@@ -335,8 +365,8 @@ impl AppState {
         self.with_window(|w| w.set_status(status.into()));
         self.refresh_ui();
 
-        if !append && !added_items.is_empty() {
-            self.start_track(0);
+        if start && !added_items.is_empty() {
+            self.start_track(first_added);
         }
     }
 }

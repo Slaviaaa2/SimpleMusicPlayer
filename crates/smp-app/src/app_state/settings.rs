@@ -70,6 +70,7 @@ impl AppState {
         if self.is_busy || self.is_preparing_track {
             return;
         }
+        self.cancel_prefetch();
         self.is_busy = true;
         self.refresh_ui();
         self.tokio_handle.spawn_blocking(|| {

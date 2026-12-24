@@ -34,6 +34,12 @@ impl AppState {
         self.stop_playback_controller(true);
 
         let item = self.queue[index].clone();
+        // Keep a download that this track is about to use.
+        if self.prefetch.as_ref().is_some_and(|(url, _)| *url != item.path) {
+            self.cancel_prefetch();
+        }
+        self.stop_waiting_for_mix();
+        self.extend_mix_if_needed();
         let track_title = item.display_name.clone();
         let queue_info = ui_bridge::build_queue_text(&item, index, self.queue.len());
         let status = resolve::preparation_status(item.is_url_source, item.is_album_source).to_string();
@@ -149,6 +155,7 @@ impl AppState {
                 self.on_position_tick();
                 self.record_track_history();
                 self.update_discord_presence();
+                self.prefetch_next_track();
                 self.refresh_ui();
             }
             PlaybackEvent::Ended => self.continue_after_media_ended(),
@@ -164,6 +171,15 @@ impl AppState {
             return;
         }
 
+        if self.wait_for_mix() {
+            self.is_playing = false;
+            self.is_media_loaded = false;
+        } else {
+            self.play_next_or_finish();
+        }
+    }
+
+    pub(super) fn play_next_or_finish(&mut self) {
         let next_index = get_next_index(self.current_index, self.queue.len() as i32, self.loop_mode);
         if next_index >= 0 {
             self.start_track(next_index as usize);
@@ -174,6 +190,37 @@ impl AppState {
         self.is_media_loaded = false;
         self.discord.clear();
         self.refresh_ui();
+    }
+
+    /// Downloads the next URL while the current track plays, so there is no
+    /// gap between the two.
+    pub(super) fn prefetch_next_track(&mut self) {
+        let next_index = get_next_index(self.current_index, self.queue.len() as i32, self.loop_mode);
+        let next = usize::try_from(next_index)
+            .ok()
+            .filter(|_| self.loop_mode != LoopMode::One && next_index != self.current_index)
+            .and_then(|index| self.queue.get(index))
+            .filter(|item| item.is_url_source)
+            .map(|item| item.path.clone());
+        if next.is_some() && next.as_deref() == self.prefetch.as_ref().map(|(url, _)| url.as_str()) {
+            return;
+        }
+
+        self.cancel_prefetch();
+        if let Some(url) = next {
+            let cancellation = CancellationToken::new();
+            self.prefetch = Some((url.clone(), cancellation.clone()));
+            let ytdlp = self.ytdlp.clone();
+            // Failures surface when the track is actually played.
+            self.tokio_handle
+                .spawn(async move { ytdlp.get_or_download(&url, &cancellation).await.map(drop) });
+        }
+    }
+
+    pub(super) fn cancel_prefetch(&mut self) {
+        if let Some((_, cancellation)) = self.prefetch.take() {
+            cancellation.cancel();
+        }
     }
 
     pub fn toggle_playback(&mut self) {
@@ -240,6 +287,9 @@ impl AppState {
         }
         if self.current_index < 0 {
             self.start_track(0);
+            return;
+        }
+        if self.wait_for_mix() {
             return;
         }
         let next_index = get_next_index(self.current_index, self.queue.len() as i32, self.loop_mode);
@@ -535,6 +585,7 @@ impl AppState {
     }
 
     pub fn stop(&mut self) {
+        self.stop_waiting_for_mix();
         self.cancel_track_preparation();
         self.stop_playback(true);
         self.refresh_ui();
