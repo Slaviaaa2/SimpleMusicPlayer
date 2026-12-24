@@ -1,4 +1,4 @@
-import { TabWidget, ListView } from "std-widgets.slint";
+import { TabWidget, ListView, Palette } from "std-widgets.slint";
 
 export struct QueueItemData {
     source-label: string,
@@ -555,8 +555,8 @@ export component AppWindow inherits Window {
     icon: @image-url("../../../Assets/app-icon.png");
     preferred-width: 760px;
     preferred-height: 585px;
-    min-width: 560px;
-    min-height: 465px;
+    min-width: 600px;
+    min-height: 500px;
     background: #121212;
 
     in-out property <string> track-title: "Drop files or use Open.";
@@ -598,8 +598,7 @@ export component AppWindow inherits Window {
     in-out property <[AlbumHistoryData]> album-history: [];
     in-out property <[TrackHistoryData]> track-history: [];
 
-    // Modal dialog overlay (the Slint counterpart of DialogService.cs's
-    // custom-styled dialog window). An empty cancel text hides the cancel
+    // Modal dialog overlay. An empty cancel text hides the cancel
     // button, turning the dialog into a plain info box.
     in-out property <bool> dialog-visible: false;
     in-out property <string> dialog-title: "";
@@ -631,6 +630,10 @@ export component AppWindow inherits Window {
     callback mute-changed(bool);
 
     forward-focus: shortcuts;
+
+    // Every color here is a dark one, so the std widgets (tabs, scroll bars)
+    // must not follow a light system theme.
+    init => { Palette.color-scheme = ColorScheme.dark; }
 
     shortcuts := FocusScope {
         key-released(event) => {
@@ -675,6 +678,7 @@ export component AppWindow inherits Window {
 
             // Title / status / badges
             VerticalLayout {
+                vertical-stretch: 0;
                 spacing: 6px;
 
                 Text {
@@ -736,8 +740,10 @@ export component AppWindow inherits Window {
                     height: 4px;
                     background: #282828;
                     border-radius: 2px;
+                    clip: true;
                     Rectangle {
                         width: 40%;
+                        x: -self.width + (parent.width + self.width) * mod(animation-tick(), 1.4s) / 1.4s;
                         height: 100%;
                         background: #3A7AFE;
                         border-radius: 2px;
@@ -777,6 +783,8 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-top: 16px;
                 spacing: 8px;
+                // Without it, the fixed-width buttons cap the window's width.
+                alignment: start;
 
                 AppButton {
                     width: 72px;
@@ -877,7 +885,9 @@ export component AppWindow inherits Window {
 
             // Tabs
             Rectangle {
-                height: 260px;
+                min-height: 130px;
+                preferred-height: 260px;
+                vertical-stretch: 1;
                 VerticalLayout {
                     padding-top: 16px;
 

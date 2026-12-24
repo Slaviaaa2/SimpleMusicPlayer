@@ -1,23 +1,45 @@
-// GUI subsystem for release builds (the C# csproj's `WinExe` equivalent):
-// without this, Windows opens a console window alongside the app. Debug
+// GUI subsystem for release builds: without this, Windows opens a console window alongside the app. Debug
 // builds keep the console so eprintln diagnostics stay visible during dev.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 slint::include_modules!();
 
 mod app_state;
+mod media_session;
+mod platform;
 mod resolve;
 mod single_instance;
 mod ui_bridge;
-#[cfg(windows)]
-mod windows_drop_target;
 
-use smp_core::CliOptions;
+use smp_core::{APP_ID, APP_NAME, CliOptions};
+
+const USAGE: &str = "\
+Usage: SimpleMusicPlayer [OPTIONS] [SOURCE]...
+
+SOURCE is an audio or video file, an album folder, or an http(s) URL.
+
+Options:
+      --album <FOLDER>       Load the supported files in a folder, sorted by name
+      --shuffle              Shuffle the loaded tracks
+      --index <N>            Start at track N, counting from 0
+      --loop <none|all|one>  Initial loop mode
+  -h, --help                 Show this help
+  -V, --version              Show the version";
 
 fn main() -> Result<(), slint::PlatformError> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|arg| arg == "--uninstall") {
         run_uninstall_and_exit(&raw_args);
+    }
+    if raw_args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        attach_parent_console();
+        println!("{USAGE}");
+        return Ok(());
+    }
+    if raw_args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        attach_parent_console();
+        println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -26,18 +48,22 @@ fn main() -> Result<(), slint::PlatformError> {
         .expect("failed to start the background async runtime");
     let tokio_handle = runtime.handle().clone();
 
-    let options = CliOptions::parse(std::env::args().skip(1));
+    let options = CliOptions::parse(raw_args);
 
     // Opening a file while the player is already running must not spawn a
     // second window: hand the sources to the running instance and quit.
-    let forwarded_sources = single_instance::absolutize_sources(&options.sources);
-    let instance_listener = match single_instance::acquire(&runtime, &forwarded_sources) {
+    let request = single_instance::OpenRequest {
+        sources: single_instance::absolutize_sources(&options.sources),
+        activation_token: std::env::var("XDG_ACTIVATION_TOKEN").ok(),
+    };
+    let instance_listener = match single_instance::acquire(&runtime, &request) {
         single_instance::Acquire::Forwarded => return Ok(()),
         single_instance::Acquire::Primary(listener) => Some(listener),
         single_instance::Acquire::Standalone => None,
     };
 
     let window = AppWindow::new()?;
+    slint::set_xdg_app_id(APP_ID)?;
     app_state::init(window.as_weak(), tokio_handle);
 
     wire_callbacks(&window);
@@ -52,44 +78,42 @@ fn main() -> Result<(), slint::PlatformError> {
         state.apply_initial_sources(initial_sources, shuffle, start_index, loop_mode, has_explicit_loop_mode);
     });
 
-    // The window's HWND only exists once winit has actually created its
-    // native window, which does not reliably happen within a single
-    // zero-duration timer tick after show() (empirically: `window_handle()`
-    // returns `HandleError::Unavailable` from the winit backend until then).
-    // Retry on a short interval instead of a single deferred attempt.
     window.show()?;
+    attach_window_integration(window.as_weak(), 20);
 
-    #[cfg(windows)]
-    schedule_drop_target_registration(window.as_weak(), 20);
-
-    // Same as MainWindow.axaml.cs posting OfferAppSetupIfNeededAsync at
-    // background priority: let the window paint first, then offer.
+    // Let the window paint first, then offer.
     slint::Timer::single_shot(std::time::Duration::from_millis(300), || {
         app_state::with_state(|s| s.offer_app_setup_if_needed());
     });
 
     if let Some(listener) = instance_listener {
-        single_instance::spawn_listener(runtime.handle(), listener, |paths| {
+        single_instance::spawn_listener(runtime.handle(), listener, |request| {
             let _ = slint::invoke_from_event_loop(move || {
-                app_state::with_state(|s| s.handle_external_open(paths));
+                app_state::with_state(|s| s.handle_external_open(request.sources, request.activation_token.as_deref()));
             });
         });
     }
 
-    slint::run_event_loop()?;
+    let result = slint::run_event_loop();
+    app_state::shutdown();
+    result?;
     window.hide()
 }
 
-/// Console entry point for `--uninstall` (what the registry UninstallString
-/// invokes). Replaces Uninstall-Release.ps1 and its same-named switches.
-fn run_uninstall_and_exit(args: &[String]) -> ! {
-    // Release builds run in the GUI subsystem (no console), so when invoked
-    // from a terminal, reattach to it so the result message is visible.
+/// Release builds for Windows run in the GUI subsystem (no console), so when
+/// started from a terminal, reattach to it to make printed output visible.
+fn attach_parent_console() {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);
     }
+}
+
+/// Console entry point for `--uninstall` (what the registry UninstallString
+/// invokes).
+fn run_uninstall_and_exit(args: &[String]) -> ! {
+    attach_parent_console();
 
     let options = smp_setup::UninstallOptions {
         remove_user_data: args.iter().any(|a| a == "--remove-user-data"),
@@ -108,37 +132,40 @@ fn run_uninstall_and_exit(args: &[String]) -> ! {
     }
 }
 
-#[cfg(windows)]
-fn schedule_drop_target_registration(window: slint::Weak<AppWindow>, remaining_attempts: u32) {
+/// The native window only exists once winit has created it, which does not
+/// reliably happen within a single timer tick after `show()`, so retry on a
+/// short interval instead of making one deferred attempt.
+fn attach_window_integration(window: slint::Weak<AppWindow>, remaining_attempts: u32) {
     slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
         let Some(strong_window) = window.upgrade() else {
             return;
         };
 
-        let result = windows_drop_target::register(strong_window.window(), |paths| {
+        let result = platform::WindowIntegration::attach(strong_window.window(), |paths| {
             let _ = slint::invoke_from_event_loop(move || {
                 app_state::with_state(|s| s.handle_dropped_paths(paths));
             });
         });
 
         match result {
-            Ok(()) => {}
-            Err(_) if remaining_attempts > 0 => {
-                schedule_drop_target_registration(window, remaining_attempts - 1);
-            }
-            Err(err) => {
-                eprintln!("Could not register Windows drag-and-drop target: {err}");
-            }
+            Ok(integration) => app_state::with_state(|s| s.set_window_integration(integration)),
+            Err(_) if remaining_attempts > 0 => attach_window_integration(window, remaining_attempts - 1),
+            Err(err) => eprintln!("Drag and drop is unavailable: {err}"),
         }
     });
 }
 
+/// Without arguments, plays the folder the player was started in. Desktop
+/// launchers start it in the home directory, which says nothing about intent.
 fn resolve_initial_sources(options: &CliOptions) -> Vec<String> {
     if !options.sources.is_empty() {
         return options.sources.clone();
     }
 
     let current_dir = std::env::current_dir().unwrap_or_default();
+    if std::env::home_dir().is_some_and(|home| home == current_dir) {
+        return Vec::new();
+    }
     let has_media = std::fs::read_dir(&current_dir)
         .map(|entries| {
             entries.flatten().any(|entry| {

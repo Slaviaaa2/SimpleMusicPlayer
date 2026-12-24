@@ -1,12 +1,12 @@
-//! Single-instance enforcement: opening a media file from Explorer while the
+//! Single-instance enforcement: opening a media file from the file manager while the
 //! player is already running must feed that file into the existing window
 //! instead of spawning a second one.
 //!
 //! The first process to start ("primary") owns a local IPC endpoint (a named
 //! pipe on Windows, a Unix domain socket elsewhere). Later launches connect
-//! to it, hand over their sources (one per line, UTF-8, closed by an EOT
-//! byte) and exit; an empty message just asks the primary to bring its
-//! window to the front.
+//! to it, hand over an [`OpenRequest`] (UTF-8 lines closed by an EOT byte) and
+//! exit; a request without sources just asks the primary to bring its window
+//! to the front.
 
 use std::io;
 
@@ -16,6 +16,39 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// surfaces as EOF on the server, so framing must be explicit. ASCII EOT
 /// cannot appear in file paths or URLs.
 const MESSAGE_TERMINATOR: u8 = 0x04;
+
+/// Marks the line carrying the activation token. Like EOT, this control
+/// character cannot be mistaken for the start of a source.
+const TOKEN_PREFIX: char = '\u{1}';
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct OpenRequest {
+    pub sources: Vec<String>,
+    /// Issued by the Linux desktop to the process it launched. The primary
+    /// needs it to raise its window (xdg-activation).
+    pub activation_token: Option<String>,
+}
+
+impl OpenRequest {
+    fn encode(&self) -> String {
+        let token = self
+            .activation_token
+            .iter()
+            .map(|token| format!("{TOKEN_PREFIX}{token}"));
+        token.chain(self.sources.iter().cloned()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn decode(message: &str) -> Self {
+        let mut request = Self::default();
+        for line in message.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            match line.strip_prefix(TOKEN_PREFIX) {
+                Some(token) => request.activation_token = Some(token.to_string()),
+                None => request.sources.push(line.to_string()),
+            }
+        }
+        request
+    }
+}
 
 /// Outcome of the startup single-instance handshake.
 pub enum Acquire {
@@ -30,11 +63,11 @@ pub enum Acquire {
     Standalone,
 }
 
-pub fn acquire(runtime: &tokio::runtime::Runtime, sources: &[String]) -> Acquire {
+pub fn acquire(runtime: &tokio::runtime::Runtime, request: &OpenRequest) -> Acquire {
     // Pipe/socket creation registers with the tokio reactor and panics
     // outside a runtime context, even though the calls look synchronous.
     let _runtime_context = runtime.enter();
-    let message = encode_sources(sources);
+    let message = request.encode();
 
     // Two rounds cover the primary-just-exited race: bind fails because the
     // old endpoint still exists, then connect fails because its owner died —
@@ -58,7 +91,7 @@ pub fn acquire(runtime: &tokio::runtime::Runtime, sources: &[String]) -> Acquire
 pub fn spawn_listener(
     handle: &tokio::runtime::Handle,
     listener: Listener,
-    on_open: impl Fn(Vec<String>) + Send + Sync + 'static,
+    on_open: impl Fn(OpenRequest) + Send + Sync + 'static,
 ) {
     handle.spawn(imp::run(listener, on_open));
 }
@@ -80,10 +113,6 @@ pub fn absolutize_sources(sources: &[String]) -> Vec<String> {
             }
         })
         .collect()
-}
-
-fn encode_sources(sources: &[String]) -> String {
-    sources.join("\n")
 }
 
 /// Sends `message`, then blocks until the primary acknowledges (or drops the
@@ -124,15 +153,6 @@ where
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn decode_sources(message: &str) -> Vec<String> {
-    message
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 #[cfg(windows)]
 use windows_imp as imp;
 #[cfg(windows)]
@@ -140,7 +160,7 @@ pub use windows_imp::Listener;
 
 #[cfg(windows)]
 mod windows_imp {
-    use super::{decode_sources, io, receive_message, send_message};
+    use super::{OpenRequest, io, receive_message, send_message};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
 
     pub struct Listener {
@@ -177,7 +197,7 @@ mod windows_imp {
         send_message(&mut client, message).await
     }
 
-    pub async fn run(listener: Listener, on_open: impl Fn(Vec<String>) + Send + Sync + 'static) {
+    pub async fn run(listener: Listener, on_open: impl Fn(OpenRequest) + Send + Sync + 'static) {
         let mut server = listener.server;
         loop {
             if server.connect().await.is_err() {
@@ -194,7 +214,7 @@ mod windows_imp {
             let mut connected = std::mem::replace(&mut server, replacement);
 
             if let Ok(message) = receive_message(&mut connected).await {
-                on_open(decode_sources(&message));
+                on_open(OpenRequest::decode(&message));
             }
         }
     }
@@ -207,14 +227,19 @@ pub use unix_imp::Listener;
 
 #[cfg(unix)]
 mod unix_imp {
-    use super::{decode_sources, io, receive_message, send_message};
+    use super::{OpenRequest, io, receive_message, send_message};
     use tokio::net::{UnixListener, UnixStream};
 
     pub struct Listener {
         listener: UnixListener,
     }
 
+    /// The per-user runtime directory keeps the socket away from other users;
+    /// the shared temp directory is only a fallback (macOS, minimal sessions).
     fn socket_path() -> std::path::PathBuf {
+        if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+            return std::path::Path::new(&runtime_dir).join("SimpleMusicPlayer.sock");
+        }
         let user = std::env::var("USER").unwrap_or_default();
         std::env::temp_dir().join(format!("SimpleMusicPlayer-{user}.sock"))
     }
@@ -244,14 +269,14 @@ mod unix_imp {
         send_message(&mut stream, message).await
     }
 
-    pub async fn run(listener: Listener, on_open: impl Fn(Vec<String>) + Send + Sync + 'static) {
+    pub async fn run(listener: Listener, on_open: impl Fn(OpenRequest) + Send + Sync + 'static) {
         loop {
             let Ok((mut connected, _)) = listener.listener.accept().await else {
                 continue;
             };
 
             if let Ok(message) = receive_message(&mut connected).await {
-                on_open(decode_sources(&message));
+                on_open(OpenRequest::decode(&message));
             }
         }
     }
@@ -262,12 +287,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_splits_lines_and_drops_blanks() {
-        assert_eq!(
-            decode_sources("D:\\Music\\a.mp3\nhttps://example.com\n\n"),
-            vec!["D:\\Music\\a.mp3".to_string(), "https://example.com".to_string()]
-        );
-        assert!(decode_sources("").is_empty());
+    fn open_requests_survive_the_wire_format() {
+        let request = OpenRequest {
+            sources: vec!["D:\\Music\\a b.mp3".to_string(), "https://example.com".to_string()],
+            activation_token: Some("kwin-42".to_string()),
+        };
+        assert_eq!(OpenRequest::decode(&request.encode()), request);
+        assert_eq!(OpenRequest::decode(""), OpenRequest::default());
     }
 
     #[test]
