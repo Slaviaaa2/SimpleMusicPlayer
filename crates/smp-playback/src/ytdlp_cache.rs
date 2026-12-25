@@ -23,8 +23,13 @@ const VIDEO_WORK_DIRECTORY_PREFIX: &str = "video-work-";
 /// Up to 720p, in the formats that are cheapest to decode.
 const VIDEO_FORMAT_ORDER: &str = "res:720,vcodec:h264,acodec:m4a";
 const METADATA_FILE_NAME: &str = "entry.json";
+/// yt-dlp's full answer about a URL. Downloads start from it instead of asking
+/// the site again.
+const LOOKUP_FILE_NAME: &str = "info.json";
 /// Enough to find new tracks behind the overlap; one request takes seconds.
 const MIX_FETCH_LENGTH: usize = 50;
+const BLOCKED_MESSAGE: &str = "YouTube is refusing requests from this network and asks to confirm that you're not a bot. \
+    This is usually temporary, so try again later. Tracks that were downloaded before still play.";
 const NOT_AVAILABLE_MESSAGE: &str = "yt-dlp was not found in PATH or the bundled tools directory.";
 
 #[derive(Debug)]
@@ -89,6 +94,32 @@ impl CachedAudioEntry {
     }
 }
 
+/// Which kind of address YouTube gets to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AddressFamily {
+    SystemDefault,
+    V4,
+    V6,
+}
+
+impl AddressFamily {
+    fn alternative(self) -> Self {
+        match self {
+            // The system prefers IPv6 where there is one.
+            Self::SystemDefault | Self::V6 => Self::V4,
+            Self::V4 => Self::V6,
+        }
+    }
+
+    fn ytdlp_argument(self) -> Option<&'static str> {
+        match self {
+            Self::SystemDefault => None,
+            Self::V4 => Some("--force-ipv4"),
+            Self::V6 => Some("--force-ipv6"),
+        }
+    }
+}
+
 #[derive(Default)]
 struct YtDlpMetadata {
     id: Option<String>,
@@ -130,6 +161,7 @@ pub struct YtDlpAudioCache {
     update_lock: tokio::sync::Mutex<()>,
     process_runner: ExternalProcessRunner,
     cache_directory: PathBuf,
+    youtube_address_family: Mutex<AddressFamily>,
 }
 
 impl YtDlpAudioCache {
@@ -142,6 +174,7 @@ impl YtDlpAudioCache {
             update_lock: tokio::sync::Mutex::new(()),
             process_runner: ExternalProcessRunner::new(),
             cache_directory: cache_directory().join("yt-dlp"),
+            youtube_address_family: Mutex::new(AddressFamily::SystemDefault),
         }
     }
 
@@ -226,7 +259,7 @@ impl YtDlpAudioCache {
         let mut playlist_result = self.get_playlist_metadata(&normalized_url, limit, cancellation).await?;
 
         if !playlist_result.success {
-            let update_result = if is_likely_youtube_url(&normalized_url) && self.has_supported_javascript_runtime() {
+            let update_result = if self.may_update_help(&normalized_url, &playlist_result.stderr) {
                 let update_result = self.try_update_ytdlp(cancellation).await?;
                 playlist_result = self.get_playlist_metadata(&normalized_url, limit, cancellation).await?;
                 update_result
@@ -285,7 +318,7 @@ impl YtDlpAudioCache {
 
         let mut metadata_result = self.get_metadata(&normalized_url, cancellation).await?;
         if !metadata_result.success {
-            let update_result = if is_likely_youtube_url(&normalized_url) && self.has_supported_javascript_runtime() {
+            let update_result = if self.may_update_help(&normalized_url, &metadata_result.stderr) {
                 let update_result = self.try_update_ytdlp(cancellation).await?;
                 metadata_result = self.get_metadata(&normalized_url, cancellation).await?;
                 update_result
@@ -312,6 +345,8 @@ impl YtDlpAudioCache {
             cleanup_downloaded_files(&entry_directory, Some(id));
         }
 
+        write_lookup(&entry_directory, &metadata_result.stdout);
+
         let metadata = metadata_result.metadata;
         let entry = CachedAudioEntry {
             title: metadata.title.unwrap_or_else(|| normalized_url.clone()),
@@ -329,7 +364,7 @@ impl YtDlpAudioCache {
 
         cleanup_downloaded_files(&entry_directory, None);
 
-        if is_likely_youtube_url(&normalized_url) && self.has_supported_javascript_runtime() {
+        if self.may_update_help(&normalized_url, &first_attempt.result.stderr) {
             let update_result = self.try_update_ytdlp(cancellation).await?;
             let retry_attempt = self
                 .download_to_cache(&normalized_url, &entry_directory, cancellation)
@@ -384,7 +419,7 @@ impl YtDlpAudioCache {
         cleanup_stale_work_directories(&entry_directory, VIDEO_WORK_DIRECTORY_PREFIX);
         let work_directory = create_work_directory(&entry_directory, VIDEO_WORK_DIRECTORY_PREFIX)?;
         let outcome = self
-            .run_video_download(&normalized_url, &work_directory, cancellation)
+            .run_video_download(&normalized_url, &entry_directory, &work_directory, cancellation)
             .await;
         let video = outcome.and_then(|result| {
             find_downloaded_file(&work_directory, VIDEO_FILE_PREFIX)
@@ -393,12 +428,17 @@ impl YtDlpAudioCache {
                 .ok_or_else(|| self.build_failure_message(&normalized_url, &result.stderr, &result.stdout, None))
         });
         try_delete_directory(&work_directory);
+        if video.is_ok() {
+            // The sound came first, so nothing is left to download.
+            try_delete(&entry_directory.join(LOOKUP_FILE_NAME));
+        }
         video
     }
 
     async fn run_video_download(
         &self,
         normalized_url: &str,
+        entry_directory: &Path,
         output_directory: &Path,
         cancellation: &CancellationToken,
     ) -> Result<YtDlpProcessResult, YtDlpError> {
@@ -425,10 +465,8 @@ impl YtDlpAudioCache {
             args.push("b[vcodec!=none]".to_string());
         }
 
-        self.add_common_network_arguments(&mut args, normalized_url);
-        args.push(normalized_url.to_string());
-
-        self.run_ytdlp(args, cancellation).await
+        self.run_download_on_site(args, entry_directory, normalized_url, cancellation)
+            .await
     }
 
     fn download_lock(&self, key: String) -> Arc<tokio::sync::Mutex<()>> {
@@ -445,10 +483,9 @@ impl YtDlpAudioCache {
         cancellation: &CancellationToken,
     ) -> Result<MetadataOutcome, YtDlpError> {
         let mut args = vec!["--no-playlist".to_string(), "--dump-single-json".to_string()];
-        self.add_common_network_arguments(&mut args, normalized_url);
         args.push(normalized_url.to_string());
 
-        let result = self.run_ytdlp(args, cancellation).await?;
+        let result = self.run_on_site(args, normalized_url, cancellation).await?;
         if result.exit_code != 0 {
             return Ok(MetadataOutcome {
                 success: false,
@@ -477,10 +514,9 @@ impl YtDlpAudioCache {
             args.push("--playlist-items".to_string());
             args.push(format!("1:{limit}"));
         }
-        self.add_common_network_arguments(&mut args, normalized_url);
         args.push(normalized_url.to_string());
 
-        let result = self.run_ytdlp(args, cancellation).await?;
+        let result = self.run_on_site(args, normalized_url, cancellation).await?;
         if result.exit_code != 0 {
             return Ok(PlaylistMetadataOutcome {
                 success: false,
@@ -510,7 +546,9 @@ impl YtDlpAudioCache {
     ) -> Result<DownloadAttempt, YtDlpError> {
         let work_directory = create_work_directory(entry_directory, WORK_DIRECTORY_PREFIX)?;
 
-        let outcome = self.run_download(normalized_url, &work_directory, cancellation).await;
+        let outcome = self
+            .run_download(normalized_url, entry_directory, &work_directory, cancellation)
+            .await;
         let attempt = outcome.map(|result| {
             if result.exit_code != 0 {
                 return DownloadAttempt {
@@ -546,6 +584,7 @@ impl YtDlpAudioCache {
     async fn run_download(
         &self,
         normalized_url: &str,
+        entry_directory: &Path,
         output_directory: &Path,
         cancellation: &CancellationToken,
     ) -> Result<YtDlpProcessResult, YtDlpError> {
@@ -572,10 +611,8 @@ impl YtDlpAudioCache {
             args.push("--embed-metadata".to_string());
         }
 
-        self.add_common_network_arguments(&mut args, normalized_url);
-        args.push(normalized_url.to_string());
-
-        self.run_ytdlp(args, cancellation).await
+        self.run_download_on_site(args, entry_directory, normalized_url, cancellation)
+            .await
     }
 
     async fn run_ytdlp(
@@ -603,16 +640,74 @@ impl YtDlpAudioCache {
         }
     }
 
-    fn add_common_network_arguments(&self, args: &mut Vec<String>, normalized_url: &str) {
+    /// Runs yt-dlp on something that makes it contact the site.
+    ///
+    /// YouTube blocks clients by address, and IPv4 and IPv6 are blocked
+    /// separately. When one of them is, the other usually still works.
+    async fn run_on_site(
+        &self,
+        mut args: Vec<String>,
+        normalized_url: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<YtDlpProcessResult, YtDlpError> {
         if let Some(js_runtime) = &self.js_runtime {
             args.push("--js-runtimes".to_string());
             args.push(js_runtime.to_ytdlp_argument());
         }
-
-        if is_likely_youtube_url(normalized_url) {
-            args.push("--extractor-args".to_string());
-            args.push("youtube:player_client=default,web_safari".to_string());
+        if !is_likely_youtube_url(normalized_url) {
+            return self.run_ytdlp(args, cancellation).await;
         }
+
+        let family = *self.youtube_address_family.lock().unwrap();
+        let result = self.run_ytdlp(with_address_family(&args, family), cancellation).await?;
+        if result.exit_code == 0 || !is_blocked_by_youtube(&result.stderr) {
+            return Ok(result);
+        }
+
+        let alternative = family.alternative();
+        let retry = self
+            .run_ytdlp(with_address_family(&args, alternative), cancellation)
+            .await?;
+        // Many networks have no IPv6, so any failure there says nothing new.
+        let is_conclusive = alternative == AddressFamily::V4 && !is_blocked_by_youtube(&retry.stderr);
+        if retry.exit_code != 0 && !is_conclusive {
+            return Ok(result);
+        }
+        *self.youtube_address_family.lock().unwrap() = alternative;
+        Ok(retry)
+    }
+
+    /// Downloads from the earlier lookup of this URL if there is one.
+    async fn run_download_on_site(
+        &self,
+        mut args: Vec<String>,
+        entry_directory: &Path,
+        normalized_url: &str,
+        cancellation: &CancellationToken,
+    ) -> Result<YtDlpProcessResult, YtDlpError> {
+        let lookup = entry_directory.join(LOOKUP_FILE_NAME);
+        if is_usable_file(&lookup) {
+            let mut args = args.clone();
+            args.push("--load-info-json".to_string());
+            args.push(lookup.to_string_lossy().to_string());
+            let result = self.run_on_site(args, normalized_url, cancellation).await?;
+            if result.exit_code == 0 {
+                return Ok(result);
+            }
+            // The links in it expire after some hours.
+            try_delete(&lookup);
+        }
+
+        args.push(normalized_url.to_string());
+        self.run_on_site(args, normalized_url, cancellation).await
+    }
+
+    /// YouTube changes often enough that an outdated yt-dlp is a likely cause
+    /// of failures, unless YouTube says it is something else.
+    fn may_update_help(&self, normalized_url: &str, stderr: &str) -> bool {
+        is_likely_youtube_url(normalized_url)
+            && self.has_supported_javascript_runtime()
+            && !is_blocked_by_youtube(stderr)
     }
 
     async fn try_update_ytdlp(
@@ -650,6 +745,10 @@ impl YtDlpAudioCache {
         stdout: &str,
         update_result: Option<&YtDlpProcessResult>,
     ) -> YtDlpError {
+        if is_blocked_by_youtube(stderr) {
+            return YtDlpError::Message(BLOCKED_MESSAGE.to_string());
+        }
+
         if is_missing_javascript_runtime_failure(stderr, stdout)
             || (is_likely_youtube_url(source_url) && !self.has_supported_javascript_runtime())
         {
@@ -760,6 +859,22 @@ fn write_metadata(metadata_path: &Path, entry: &CachedAudioEntry) {
     }
 }
 
+/// Keeps yt-dlp's answer for the downloads that follow.
+fn write_lookup(entry_directory: &Path, stdout: &str) {
+    if let Ok(serde_json::Value::Object(mut lookup)) = serde_json::from_str(stdout) {
+        // Most of the size, and never downloaded.
+        lookup.remove("automatic_captions");
+        if let Ok(json) = serde_json::to_string(&lookup) {
+            let _ = std::fs::write(entry_directory.join(LOOKUP_FILE_NAME), json);
+        }
+    }
+}
+
+fn with_address_family(args: &[String], family: AddressFamily) -> Vec<String> {
+    let family = family.ytdlp_argument().map(str::to_string);
+    args.iter().cloned().chain(family).collect()
+}
+
 fn parse_metadata(stdout: &str) -> YtDlpMetadata {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(stdout) else {
         return YtDlpMetadata::default();
@@ -867,6 +982,10 @@ pub(crate) fn is_likely_youtube_url(source_url: &str) -> bool {
     };
     let host = url.host_str().unwrap_or("").to_lowercase();
     host.contains("youtube.com") || host.contains("youtu.be")
+}
+
+fn is_blocked_by_youtube(stderr: &str) -> bool {
+    stderr.contains("[youtube]") && stderr.contains("not a bot")
 }
 
 fn is_missing_javascript_runtime_failure(stderr: &str, stdout: &str) -> bool {
@@ -1019,6 +1138,110 @@ mod tests {
         assert_eq!(playlist.entries[0].url, "https://youtu.be/aaa");
         assert_eq!(playlist.entries[1].url, "https://youtu.be/bbb");
         assert_eq!(playlist.entries[2].url, "https://www.youtube.com/watch?v=ccc");
+    }
+
+    /// Stands in for yt-dlp: logs its arguments, then does what `body` says.
+    #[cfg(unix)]
+    fn cache_with_fake_ytdlp(directory: &Path, body: &str) -> YtDlpAudioCache {
+        std::fs::create_dir_all(directory).unwrap();
+        let log = directory.join("log");
+        let source = directory.join("source");
+        std::fs::write(
+            &source,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\n{body}\n", log.display()),
+        )
+        .unwrap();
+        // Written by another process: a file this one has open for writing
+        // could leak into a parallel test's child and then refuse to run.
+        let program = directory.join("yt-dlp");
+        let install = std::process::Command::new("install")
+            .args(["-m", "755"])
+            .args([&source, &program])
+            .status();
+        assert!(install.unwrap().success());
+        YtDlpAudioCache {
+            ytdlp_path: Some(program),
+            ffmpeg_path: None,
+            js_runtime: None,
+            cache_directory: directory.join("cache"),
+            ..YtDlpAudioCache::new()
+        }
+    }
+
+    #[cfg(unix)]
+    const BLOCKED: &str =
+        "{ echo 'ERROR: [youtube] abc: Sign in to confirm you\u{2019}re not a bot. Use --cookies' >&2; exit 1; }";
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_blocked_address_family_is_swapped_and_one_lookup_serves_all_downloads() {
+        let directory = std::env::temp_dir().join(format!("smp-blocked-{}", uuid::Uuid::new_v4().simple()));
+        let cache = cache_with_fake_ytdlp(
+            &directory,
+            &format!(
+                r#"case "$*" in *--force-ipv4*) ;; *) {BLOCKED} ;; esac
+                case "$*" in *--dump-single-json*) echo '{{"id":"abc","title":"T","automatic_captions":{{}}}}'; exit ;; esac
+                while [ "$1" != --output ]; do shift; done
+                echo media > "$(echo "$2" | sed 's/%(ext)s/mkv/')""#
+            ),
+        );
+        let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        let cancellation = CancellationToken::new();
+
+        let audio = cache.get_or_download(url, &cancellation).await.ok().unwrap();
+        assert_eq!(audio.title, "T");
+        cache.get_or_download_video(url, &cancellation).await.unwrap();
+
+        let log = std::fs::read_to_string(directory.join("log")).unwrap();
+        let calls: Vec<&str> = log.lines().collect();
+        assert_eq!(calls.len(), 4, "{log}");
+        assert!(!calls[0].contains("--force-ipv"));
+        assert!(calls[1..].iter().all(|call| call.contains("--force-ipv4")), "{log}");
+        assert!(calls[2..].iter().all(|call| call.contains("--load-info-json")), "{log}");
+        assert!(calls[2..].iter().all(|call| !call.contains(url)), "{log}");
+        try_delete_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_expired_lookup_is_replaced_by_a_new_one() {
+        let directory = std::env::temp_dir().join(format!("smp-expired-{}", uuid::Uuid::new_v4().simple()));
+        let cache = cache_with_fake_ytdlp(
+            &directory,
+            r#"case "$*" in *--load-info-json*) echo 'ERROR: HTTP Error 403: Forbidden' >&2; exit 1 ;; esac
+            while [ "$1" != --output ]; do shift; done
+            echo media > "$(echo "$2" | sed 's/%(ext)s/mkv/')""#,
+        );
+        let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        let entry_directory = cache.cache_directory.join(build_url_cache_key(url));
+        std::fs::create_dir_all(&entry_directory).unwrap();
+        write_lookup(&entry_directory, "{}");
+
+        cache
+            .get_or_download_video(url, &CancellationToken::new())
+            .await
+            .unwrap();
+
+        let log = std::fs::read_to_string(directory.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 2, "{log}");
+        assert!(log.lines().last().unwrap().contains(url), "{log}");
+        try_delete_directory(&directory);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_block_on_both_address_families_is_reported_without_further_attempts() {
+        let directory = std::env::temp_dir().join(format!("smp-blocked-{}", uuid::Uuid::new_v4().simple()));
+        let cache = cache_with_fake_ytdlp(&directory, BLOCKED);
+
+        let result = cache
+            .get_or_download("https://youtu.be/dQw4w9WgXcQ", &CancellationToken::new())
+            .await;
+
+        assert_eq!(result.err().unwrap().to_string(), BLOCKED_MESSAGE);
+        let log = std::fs::read_to_string(directory.join("log")).unwrap();
+        assert_eq!(log.lines().count(), 2, "{log}");
+        try_delete_directory(&directory);
     }
 
     #[test]

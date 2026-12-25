@@ -124,6 +124,7 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 - YouTube のプレイリスト(`/playlist?list=...`)とミックスリスト(`list=RD...` を含む URL)は、入力欄に貼ると全曲がキューに入ります。
 - ミックスリストは YouTube がその都度生成するもので、同じ URL でも並びは毎回変わります。残りが 5 曲以下になると続きを取得し、キューにない曲だけを追加します。ログインが必要な「マイミックス」は、リンク先の動画から始まるミックスで代用します。
 - URL の曲を再生している間に次の曲を先に取得するので、曲間で待たされません。
+- YouTube への問い合わせは 1 曲につき 1 回で、音声と動画の取得に使い回します。短時間に大量の曲を取得すると、YouTube が「ボットでないことを確認」としてその回線を一時的に拒否することがあります。制限は IPv4 と IPv6 で別々にかかるため、片方が拒否されたら自動でもう片方に切り替えます。両方とも拒否された場合は、しばらく待つと解除されるのが普通です。
 - `webm` `mkv` `opus` などの変換には `ffmpeg` が必要です。
 - 取得済みの音声と動画は `yt-dlp/`、変換済み音声は `transcoded/`、サムネイルは `artwork/` としてキャッシュされます。場所は Windows ではアプリフォルダの `cache/`、Linux では `~/.cache/SimpleMusicPlayer/` です。
 
@@ -218,10 +219,10 @@ packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ## GitHub Release
 
 - push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
-- `v1.4.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
+- `v1.4.1` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v1.4.0
-git push origin main v1.4.0
+git tag v1.4.1
+git push origin main v1.4.1
 ```
