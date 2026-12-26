@@ -64,8 +64,9 @@ fn add_album_source(source: &str, items: &mut Vec<PlaybackItem>, albums: &mut Ve
         .collect();
     album_files.sort_by_key(|path| path.to_lowercase());
 
+    let group = PlaybackItem::new_group();
     for file in &album_files {
-        items.push(PlaybackItem::from_album_track(file.clone()));
+        items.push(PlaybackItem::from_album_track(file.clone()).grouped(group));
     }
 
     if !album_files.is_empty() {

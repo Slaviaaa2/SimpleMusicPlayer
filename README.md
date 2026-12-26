@@ -96,6 +96,24 @@ curl -fsSL https://raw.githubusercontent.com/Slaviaaa2/SimpleMusicPlayer/main/in
 
 ## 使い方
 
+### Queue の整理と終了
+
+青い行が現在の曲です。`Edit queue` を押すと並べ替えと削除の操作が現れます。`Done` または `Esc` で通常表示に戻ります。キューを編集しても、元のファイルや再生履歴、キャッシュは消えません。
+
+| 操作 | 動作 |
+| --- | --- |
+| `Stop` | 読み込みや再生を止め、キューを残します。次の再生は選択中の曲の先頭から始まります。 |
+| `Stop after this` | 今の曲が終わったら一度だけ停止します。もう一度押すか曲を切り替えると解除します。 |
+| `Stop & clear` | 再生、先読み、Mix の補充を止めてキューを空にします。 |
+| `End Mix` | 自動補充とループを解除し、キューにある最後の曲まで流します。 |
+| `Clear past` | 現在の行より前の曲をまとめて外します。 |
+| `Shuffle` / `Reverse` | これから流す曲だけをシャッフル / キュー全体を逆順にします。 |
+| 行の `Next` / ↑ / ↓ | 次に再生する位置へ移動 / ひとつ上へ移動 / ひとつ下へ移動します。 |
+| 行のごみ箱 | その曲をキューから外します。 |
+| `− Album` / `− Playlist` | その回に追加したアルバムやプレイリストをまとめて外します。Mix の補充分も含みます。 |
+
+再生中の曲を外すと、後ろに残った最初の曲へ進みます。後続がなければ停止します。一時停止中に曲を外しても自動再生しません。
+
 ### キーボード操作
 
 - `Space`: 再生 / 一時停止
@@ -219,10 +237,10 @@ packaging/linux/  .desktop・アイコン・KDE サービスメニュー
 ## GitHub Release
 
 - push ごとに `ci.yml` が Linux / Windows で整形・Clippy・テストを確認します。
-- `v1.4.1` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
+- `v1.5.0` のようなタグ push で `release.yml` が `win-x64`(zip)と `linux-x64`(tar.gz)をビルドし、Release に添付します。タグは `Cargo.toml` の `version` に合わせてください。
 - `workflow_dispatch` でも同じ artifact を取得できます。
 
 ```powershell
-git tag v1.4.1
-git push origin main v1.4.1
+git tag v1.5.0
+git push origin main v1.5.0
 ```

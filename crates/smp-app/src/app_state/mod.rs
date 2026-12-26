@@ -20,6 +20,7 @@ mod dialogs;
 mod history;
 mod mix;
 mod playback;
+mod queue;
 mod settings;
 mod sources;
 mod video;
@@ -68,6 +69,7 @@ enum PendingDialog {
 pub struct AppState {
     window: slint::Weak<AppWindow>,
     tokio_handle: tokio::runtime::Handle,
+    stop_after: bool,
     queue: Vec<PlaybackItem>,
     current_index: i32,
     is_preparing_track: bool,
@@ -80,6 +82,7 @@ pub struct AppState {
     /// interactions) against re-entrant calls while the async work completes;
     /// the UI event loop keeps running the whole time, so clicks are
     /// dispatched immediately and rejected here instead of piling up.
+    source_request: Option<CancellationToken>,
     is_busy: bool,
     pending_dialog: PendingDialog,
     loop_mode: LoopMode,
@@ -120,12 +123,14 @@ impl AppState {
         let state = Self {
             window,
             tokio_handle,
+            stop_after: false,
             queue: Vec::new(),
             current_index: -1,
             is_preparing_track: false,
             is_media_loaded: false,
             is_playing: false,
             is_dragging_seek_bar: false,
+            source_request: None,
             is_busy: false,
             pending_dialog: PendingDialog::None,
             loop_mode: LoopMode::All,

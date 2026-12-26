@@ -12,6 +12,8 @@ pub enum PlaybackSourceKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybackItem {
+    /// Identifies one insertion of an album or playlist, even after reordering.
+    pub group: Option<u64>,
     pub path: String,
     pub kind: PlaybackSourceKind,
     pub is_album_source: bool,
@@ -25,6 +27,17 @@ pub struct PlaybackItem {
 }
 
 impl PlaybackItem {
+    pub fn new_group() -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn grouped(mut self, group: u64) -> Self {
+        self.group = Some(group);
+        self
+    }
+
     fn new(
         path: impl Into<String>,
         kind: PlaybackSourceKind,
@@ -44,6 +57,7 @@ impl PlaybackItem {
         let display_name = non_blank(display_name).unwrap_or_else(|| build_fallback_name(&path, is_url_source));
 
         Self {
+            group: None,
             path,
             kind,
             is_album_source,

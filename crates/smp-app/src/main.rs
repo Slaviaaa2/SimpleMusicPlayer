@@ -184,6 +184,7 @@ fn resolve_initial_sources(options: &CliOptions) -> Vec<String> {
 fn wire_callbacks(window: &AppWindow) {
     window.on_open_clicked(|| app_state::with_state(|s| s.open_files()));
     window.on_add_album_clicked(|| app_state::with_state(|s| s.add_album()));
+    window.on_edit_queue(|action, index| app_state::with_state(|s| s.edit_queue(action, index)));
     window.on_reverse_queue_clicked(|| app_state::with_state(|s| s.reverse_queue()));
     window.on_previous_clicked(|| app_state::with_state(|s| s.go_to_previous_track()));
     window.on_play_pause_clicked(|| app_state::with_state(|s| s.toggle_playback()));

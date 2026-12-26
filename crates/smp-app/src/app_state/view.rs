@@ -14,10 +14,8 @@ impl AppState {
     pub(super) fn update_loop_button(&self) {
         let text = self.loop_mode.display_text();
         let button_text = text.replace("Loop ", "Loop: ");
-        let badge_text = text.to_string();
         self.with_window(move |w| {
             w.set_loop_button_content(button_text.into());
-            w.set_loop_mode_badge(badge_text.into());
         });
     }
 
@@ -63,17 +61,10 @@ impl AppState {
         let is_loop_enabled = !self.is_busy;
         let is_source_input_enabled = !self.is_busy;
 
-        let queue_summary = if queue_len == 0 {
-            "0 queued".to_string()
-        } else if self.mix.is_some() {
-            format!("{queue_len} queued, endless mix")
-        } else {
-            format!("{queue_len} queued")
-        };
-        let queue_count_text = if queue_len == 0 {
-            "Queue empty".to_string()
-        } else {
-            queue_summary.clone()
+        let queue_count_text = match queue_len {
+            0 => "Queue empty".to_string(),
+            1 => "1 track".to_string(),
+            _ => format!("{queue_len} tracks"),
         };
         let current_index_text = if self.current_index >= 0 && (self.current_index as usize) < queue_len {
             format!("Track {}/{}", self.current_index + 1, queue_len)
@@ -90,16 +81,12 @@ impl AppState {
         let mut status = None;
 
         if queue_len == 0 {
-            track_title = Some("Drop files or use Open.".to_string());
-            queue_info = Some("Load a folder, pick files, or paste a URL to start playback.".to_string());
-            status = Some("Ready for local files, albums, and URL playback.".to_string());
+            track_title = Some("Simple Music Player".to_string());
+            queue_info = Some("Drop files here, open an album, or paste a URL.".to_string());
+            status = Some("Ready.".to_string());
         } else if self.current_index >= 0 && (self.current_index as usize) < queue_len {
             let item = &self.queue[self.current_index as usize];
-            queue_info = Some(ui_bridge::build_queue_text(
-                item,
-                self.current_index as usize,
-                queue_len,
-            ));
+            queue_info = Some(item.context_text.clone());
 
             if !self.is_preparing_track {
                 status = Some(if self.is_playing {
@@ -112,7 +99,11 @@ impl AppState {
             }
         }
 
-        self.with_window(move |w| {
+        self.with_window(|w| {
+            w.set_active_row(self.current_index);
+            w.set_can_edit(!self.is_busy && !self.is_preparing_track);
+            w.set_has_mix(self.mix.is_some());
+            w.set_stop_after(self.stop_after);
             w.set_play_pause_content(play_pause_content.into());
             w.set_is_play_pause_enabled(is_play_pause_enabled);
             w.set_is_previous_enabled(is_play_pause_enabled);
@@ -125,7 +116,7 @@ impl AppState {
             w.set_is_add_source_enabled(is_add_source_enabled);
             w.set_is_loop_enabled(is_loop_enabled);
             w.set_is_source_input_enabled(is_source_input_enabled);
-            w.set_queue_summary(queue_summary.into());
+            w.set_loading_sources(self.source_request.is_some());
             w.set_queue_count_text(queue_count_text.into());
             w.set_current_index_text(current_index_text.into());
             w.set_source_badge(source_badge.into());

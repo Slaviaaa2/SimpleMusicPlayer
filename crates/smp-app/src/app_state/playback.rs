@@ -29,7 +29,7 @@ impl AppState {
         self.cancel_track_preparation();
         let cancellation = CancellationToken::new();
         self.track_load_cancellation = Some(cancellation.clone());
-        self.track_load_generation += 1;
+        self.stop_after = false;
         let generation = self.track_load_generation;
 
         self.current_index = index as i32;
@@ -51,7 +51,7 @@ impl AppState {
         self.stop_waiting_for_mix();
         self.extend_mix_if_needed();
         let track_title = item.display_name.clone();
-        let queue_info = ui_bridge::build_queue_text(&item, index, self.queue.len());
+        let queue_info = item.context_text.clone();
         let status = resolve::preparation_status(item.is_url_source, item.is_album_source).to_string();
         self.with_window(move |w| {
             w.set_track_title(track_title.into());
@@ -154,6 +154,9 @@ impl AppState {
     }
 
     fn handle_playback_event(&mut self, event: PlaybackEvent) {
+        if self.track_load_cancellation.is_none() {
+            return;
+        }
         match event {
             PlaybackEvent::Started => {
                 self.is_preparing_track = false;
@@ -186,6 +189,10 @@ impl AppState {
     fn continue_after_media_ended(&mut self) {
         self.position_timer.stop();
 
+        if self.stop_after {
+            self.stop();
+            return;
+        }
         if self.loop_mode == LoopMode::One {
             self.start_track(self.current_index.max(0) as usize);
             return;
@@ -215,6 +222,10 @@ impl AppState {
     /// Downloads the next URL while the current track plays, so there is no
     /// gap between the two.
     pub(super) fn prefetch_next_track(&mut self) {
+        if self.stop_after || !self.is_media_loaded {
+            self.cancel_prefetch();
+            return;
+        }
         // The current track's video has priority; this runs again after it.
         if matches!(self.video, VideoState::Loading(_)) {
             return;
@@ -335,26 +346,17 @@ impl AppState {
         }
     }
 
-    pub fn reverse_queue(&mut self) {
-        if self.is_busy || self.queue.len() < 2 || self.is_preparing_track {
-            return;
-        }
-
-        let current_item = self.current_item().cloned();
-        self.queue.reverse();
-        self.current_index = match &current_item {
-            Some(item) => self
-                .queue
-                .iter()
-                .position(|candidate| candidate == item)
-                .map(|i| i as i32)
-                .unwrap_or(-1),
-            None => -1,
-        };
-
-        self.load_queue_into_ui();
-        self.with_window(|w| w.set_status("Queue order reversed.".into()));
+    pub fn stop(&mut self) {
+        self.stop_after = false;
+        self.cancel_prefetch();
+        self.stop_waiting_for_mix();
+        self.cancel_track_preparation();
+        self.stop_playback(true);
         self.refresh_ui();
+    }
+
+    pub fn reverse_queue(&mut self) {
+        self.edit_queue(crate::QueueAction::Reverse, -1);
     }
 
     pub fn seek_by(&mut self, offset_seconds: f64) {
@@ -419,6 +421,7 @@ impl AppState {
         }
         self.has_user_loop_preference = true;
         self.loop_mode = loop_mode;
+        self.prefetch_next_track();
         self.update_loop_button();
         self.refresh_ui();
     }
@@ -584,6 +587,7 @@ impl AppState {
     }
 
     pub(super) fn cancel_track_preparation(&mut self) {
+        self.track_load_generation += 1;
         if let Some(token) = self.track_load_cancellation.take() {
             token.cancel();
         }
@@ -621,13 +625,6 @@ impl AppState {
         if self.is_playing {
             self.toggle_playback();
         }
-    }
-
-    pub fn stop(&mut self) {
-        self.stop_waiting_for_mix();
-        self.cancel_track_preparation();
-        self.stop_playback(true);
-        self.refresh_ui();
     }
 
     /// For volume changes that did not originate from the window's slider.

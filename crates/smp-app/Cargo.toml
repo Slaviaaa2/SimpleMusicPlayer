@@ -8,6 +8,7 @@ name = "SimpleMusicPlayer"
 path = "src/main.rs"
 
 [dependencies]
+rand.workspace = true
 smp-core = { path = "../smp-core" }
 smp-playback = { path = "../smp-playback" }
 smp-discord = { path = "../smp-discord" }

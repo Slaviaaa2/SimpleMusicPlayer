@@ -8,6 +8,7 @@ use crate::{AlbumHistoryData, QueueItemData, TrackHistoryData};
 
 pub fn queue_item_data(item: &PlaybackItem) -> QueueItemData {
     QueueItemData {
+        grouped: item.group.is_some(),
         source_label: item.source_label.into(),
         display_name: item.display_name.clone().into(),
         context_text: item.context_text.clone().into(),
@@ -45,16 +46,6 @@ pub fn track_history_model(entries: &[TrackHistoryEntry]) -> Rc<VecModel<TrackHi
     Rc::new(VecModel::from(
         entries.iter().map(track_history_data).collect::<Vec<_>>(),
     ))
-}
-
-pub fn build_queue_text(item: &PlaybackItem, current_index: usize, queue_count: usize) -> String {
-    format!(
-        "{} {}/{}  {}",
-        item.source_label,
-        current_index + 1,
-        queue_count,
-        item.context_text
-    )
 }
 
 pub fn format_size(bytes: u64) -> String {

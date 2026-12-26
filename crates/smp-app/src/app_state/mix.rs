@@ -11,6 +11,8 @@ const REFILL_THRESHOLD: usize = 5;
 
 /// A YouTube mix at the end of the queue, extended while it is being played.
 pub(super) struct MixSession {
+    pub(super) group: u64,
+    seen: HashSet<String>,
     title: String,
     position: YouTubeMix,
     /// Set while a request is running.
@@ -32,6 +34,8 @@ impl MixSession {
     pub(super) fn new(mix: &YouTubeMix, title: String, items: &[PlaybackItem]) -> Option<Self> {
         let position = mix.continued_from(&items.last()?.path)?;
         Some(Self {
+            group: items.last()?.group?,
+            seen: items.iter().map(|item| item.path.clone()).collect(),
             title,
             position,
             refill: None,
@@ -53,7 +57,8 @@ impl AppState {
         let cancellation = CancellationToken::new();
         mix.refill = Some(cancellation.clone());
         let position = mix.position.clone();
-        let known: HashSet<String> = self.queue.iter().map(|item| item.path.clone()).collect();
+        let mut known = mix.seen.clone();
+        known.extend(self.queue.iter().map(|item| item.path.clone()));
         let ytdlp = self.ytdlp.clone();
 
         self.tokio_handle.spawn(async move {
@@ -86,12 +91,14 @@ impl AppState {
 
         match result {
             Ok(playlist) => {
-                let mut known: HashSet<String> = self.queue.iter().map(|item| item.path.clone()).collect();
+                let known: HashSet<String> = self.queue.iter().map(|item| item.path.clone()).collect();
                 let items: Vec<PlaybackItem> = playlist
                     .entries
                     .into_iter()
-                    .filter(|entry| known.insert(entry.url.clone()))
-                    .map(|entry| PlaybackItem::from_playlist_track(entry.url, &mix.title, entry.title))
+                    .filter(|entry| !known.contains(&entry.url) && mix.seen.insert(entry.url.clone()))
+                    .map(|entry| {
+                        PlaybackItem::from_playlist_track(entry.url, &mix.title, entry.title).grouped(mix.group)
+                    })
                     .collect();
                 if let Some(position) = YouTubeMix::from_url(&playlist.url)
                     && let Some(last) = items.last()

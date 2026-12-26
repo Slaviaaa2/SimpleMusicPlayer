@@ -53,6 +53,8 @@ impl AppState {
         on_collected: impl FnOnce(&mut AppState, Vec<PlaybackItem>) + Send + 'static,
     ) {
         self.is_busy = true;
+        let cancellation = CancellationToken::new();
+        self.source_request = Some(cancellation.clone());
         self.with_window(|w| w.set_status("Loading sources...".into()));
         self.refresh_ui();
 
@@ -65,6 +67,10 @@ impl AppState {
 
             let _ = slint::invoke_from_event_loop(move || {
                 with_state(move |state| {
+                    if cancellation.is_cancelled() {
+                        return;
+                    }
+                    state.source_request = None;
                     state.is_busy = false;
                     match result {
                         Ok(collected) => {
@@ -109,6 +115,8 @@ impl AppState {
         if !append {
             self.cancel_track_preparation();
             self.stop_playback(true);
+            self.cancel_prefetch();
+            self.stop_after = false;
             self.queue.clear();
             self.mix = None;
             self.current_index = if items.is_empty() { -1 } else { 0 };
@@ -305,12 +313,12 @@ impl AppState {
             return;
         }
         self.is_busy = true;
+        let cancellation = CancellationToken::new();
+        self.source_request = Some(cancellation.clone());
         self.with_window(|w| w.set_status("Fetching playlist...".into()));
         self.refresh_ui();
 
         let ytdlp = self.ytdlp.clone();
-        let cancellation = CancellationToken::new();
-
         self.tokio_handle.spawn(async move {
             let mix = YouTubeMix::from_url(&playlist_url);
             let result = match &mix {
@@ -318,7 +326,12 @@ impl AppState {
                 None => ytdlp.get_playlist(&playlist_url, &cancellation).await,
             };
             let _ = slint::invoke_from_event_loop(move || {
-                with_state(|state| state.handle_playlist_resolved(append, start, result));
+                if !cancellation.is_cancelled() {
+                    with_state(|state| {
+                        state.source_request = None;
+                        state.handle_playlist_resolved(append, start, result);
+                    });
+                }
             });
         });
     }
@@ -341,10 +354,14 @@ impl AppState {
             }
         };
 
+        let group = PlaybackItem::new_group();
         let added_items: Vec<PlaybackItem> = playlist
             .entries
             .iter()
-            .map(|entry| PlaybackItem::from_playlist_track(entry.url.clone(), &playlist.title, entry.title.clone()))
+            .map(|entry| {
+                PlaybackItem::from_playlist_track(entry.url.clone(), &playlist.title, entry.title.clone())
+                    .grouped(group)
+            })
             .collect();
 
         let first_added = if append { self.queue.len() } else { 0 };

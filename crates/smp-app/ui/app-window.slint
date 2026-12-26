@@ -4,7 +4,10 @@ import { SettingsData, SettingsPanel } from "settings-panel.slint";
 
 export { SettingsData }
 
+export enum QueueAction { stop, clear, stop-after, end-mix, trim, shuffle, reverse, up, down, next, remove, remove-group }
+
 export struct QueueItemData {
+    grouped: bool,
     source-label: string,
     display-name: string,
     context-text: string,
@@ -364,9 +367,14 @@ component VolumeSlider inherits Rectangle {
 
 component QueueRow inherits Rectangle {
     in property <QueueItemData> item;
+    in property <bool> active;
+    in property <bool> editable;
+    in property <bool> first;
+    in property <bool> last;
+    callback edit(QueueAction);
     callback double-clicked();
     height: 56px;
-    background: row-touch.has-hover ? #232323 : transparent;
+    background: active ? #203452 : row-touch.has-hover ? #232323 : transparent;
     animate background { duration: 80ms; }
 
     row-touch := TouchArea {
@@ -377,10 +385,10 @@ component QueueRow inherits Rectangle {
 
     HorizontalLayout {
         padding: 10px;
-        spacing: 10px;
+        spacing: 5px;
 
         Rectangle {
-            width: 60px;
+            width: 68px;
             height: 22px;
             background: #272727;
             border-color: #3A3A3A;
@@ -398,6 +406,7 @@ component QueueRow inherits Rectangle {
         }
 
         VerticalLayout {
+            horizontal-stretch: 1;
             spacing: 3px;
             alignment: center;
             Text {
@@ -413,6 +422,19 @@ component QueueRow inherits Rectangle {
                 font-size: 12px;
                 overflow: elide;
             }
+        }
+
+        if root.editable : HorizontalLayout {
+            spacing: 4px;
+            if root.item.grouped : AppButton {
+                width: 94px;
+                text: root.item.source-label == "ALBUM" ? "− Album" : "− Playlist";
+                clicked => { root.edit(QueueAction.remove-group); }
+            }
+            AppButton { width: 54px; text: "Next"; enabled: !root.active; clicked => { root.edit(QueueAction.next); } }
+            AppButton { width: 32px; text: "↑"; enabled: !root.first; clicked => { root.edit(QueueAction.up); } }
+            AppButton { width: 32px; text: "↓"; enabled: !root.last; clicked => { root.edit(QueueAction.down); } }
+            DeleteButton { clicked => { root.edit(QueueAction.remove); } }
         }
     }
 }
@@ -615,13 +637,12 @@ export component AppWindow inherits Window {
     in-out property <string> source-badge: "Standby";
     in-out property <string> current-index-text: "Track --";
     in-out property <string> queue-count-text: "Queue empty";
-    in-out property <string> loop-mode-badge: "Loop All";
     in-out property <string> elapsed-text: "00:00";
     in-out property <string> remaining-text: "00:00";
     in-out property <string> source-input: "";
     in-out property <string> play-pause-content: "Play";
     in-out property <string> loop-button-content: "Loop: All";
-    in-out property <string> queue-summary: "0 queued";
+    in-out property <bool> loading-sources;
     in-out property <float> seek-value: 0;
     in-out property <float> seek-maximum: 1;
     in-out property <float> volume-value: 100;
@@ -680,6 +701,13 @@ export component AppWindow inherits Window {
 
     callback open-clicked();
     callback add-album-clicked();
+    private property <bool> editing-queue: false;
+    changed queue => { if root.queue.length == 0 { root.editing-queue = false; } }
+    in-out property <int> active-row: -1;
+    in-out property <bool> can-edit;
+    in-out property <bool> has-mix;
+    in-out property <bool> stop-after;
+    callback edit-queue(QueueAction, int);
     callback reverse-queue-clicked();
     callback previous-clicked();
     callback play-pause-clicked();
@@ -729,6 +757,10 @@ export component AppWindow inherits Window {
             }
             if (event.text == Key.Escape && root.full-screen) {
                 root.full-screen = false;
+                return accept;
+            }
+            if (event.text == Key.Escape && root.editing-queue) {
+                root.editing-queue = false;
                 return accept;
             }
             if (event.text == Key.LeftArrow && event.modifiers.control) {
@@ -792,8 +824,7 @@ export component AppWindow inherits Window {
                         alignment: start;
                         Badge { text: root.source-badge; }
                         Badge { text: root.current-index-text; }
-                        Badge { text: root.queue-count-text; }
-                        Badge { text: root.loop-mode-badge; }
+                        if root.has-mix : Badge { text: "Endless mix"; }
                     }
                 }
 
@@ -822,6 +853,18 @@ export component AppWindow inherits Window {
 
                 HorizontalLayout {
                     spacing: 8px;
+                    AppButton {
+                        width: 72px;
+                        text: "Open";
+                        enabled: root.is-open-enabled;
+                        clicked => { root.open-clicked(); }
+                    }
+                    AppButton {
+                        width: 96px;
+                        text: "Add Album";
+                        enabled: root.is-add-album-enabled;
+                        clicked => { root.add-album-clicked(); }
+                    }
                     AppTextInput {
                         placeholder: "Paste a URL, file path, or folder path";
                         text <=> root.source-input;
@@ -829,9 +872,8 @@ export component AppWindow inherits Window {
                         accepted => { root.add-source-clicked(); }
                     }
                     AppButton {
-                        width: 92px;
+                        width: 66px;
                         text: "Add";
-                        primary: true;
                         enabled: root.is-add-source-enabled;
                         clicked => { root.add-source-clicked(); }
                     }
@@ -884,27 +926,8 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-top: 16px;
                 spacing: 8px;
-                // Without it, the fixed-width buttons cap the window's width.
-                alignment: start;
 
-                AppButton {
-                    width: 72px;
-                    text: "Open";
-                    enabled: root.is-open-enabled;
-                    clicked => { root.open-clicked(); }
-                }
-                AppButton {
-                    width: 96px;
-                    text: "Add Album";
-                    enabled: root.is-add-album-enabled;
-                    clicked => { root.add-album-clicked(); }
-                }
-                AppButton {
-                    width: 82px;
-                    text: "Reverse";
-                    enabled: root.is-reverse-queue-enabled;
-                    clicked => { root.reverse-queue-clicked(); }
-                }
+
                 AppButton {
                     width: 46px;
                     text: "|<";
@@ -923,6 +946,20 @@ export component AppWindow inherits Window {
                     text: ">|";
                     enabled: root.is-next-enabled;
                     clicked => { root.next-clicked(); }
+                }
+                AppButton {
+                    width: 62px;
+                    text: "Stop";
+                    enabled: root.loading-sources || (root.is-open-enabled && root.queue.length > 0);
+                    clicked => { root.edit-queue(QueueAction.stop, -1); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                AppButton {
+                    width: 114px;
+                    text: "Stop after this";
+                    primary: root.stop-after;
+                    enabled: root.can-edit && root.is-seek-enabled;
+                    clicked => { root.edit-queue(QueueAction.stop-after, -1); }
                 }
                 AppButton {
                     width: 84px;
@@ -1014,10 +1051,52 @@ export component AppWindow inherits Window {
                             VerticalLayout {
                                 padding-top: 10px;
                                 spacing: 10px;
-                                Text {
-                                    text: root.queue-summary;
-                                    color: #A7A7A7;
-                                    font-size: 12px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if !root.editing-queue : Text {
+                                        text: root.queue-count-text;
+                                        color: #A7A7A7;
+                                        font-size: 13px;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.editing-queue : AppButton {
+                                        width: 78px;
+                                        text: "Shuffle";
+                                        enabled: root.can-edit && root.queue.length > root.active-row + 2;
+                                        clicked => { root.edit-queue(QueueAction.shuffle, -1); }
+                                    }
+                                    if root.editing-queue : AppButton {
+                                        width: 78px;
+                                        text: "Reverse";
+                                        enabled: root.is-reverse-queue-enabled;
+                                        clicked => { root.reverse-queue-clicked(); }
+                                    }
+                                    if root.editing-queue : AppButton {
+                                        width: 88px;
+                                        text: "Clear past";
+                                        enabled: root.can-edit && root.active-row > 0;
+                                        clicked => { root.edit-queue(QueueAction.trim, -1); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.has-mix : AppButton {
+                                        width: 78px;
+                                        text: "End Mix";
+                                        enabled: root.can-edit;
+                                        clicked => { root.edit-queue(QueueAction.end-mix, -1); }
+                                    }
+                                    if root.editing-queue : AppButton {
+                                        width: 104px;
+                                        text: "Stop & clear";
+                                        enabled: root.loading-sources || root.is-open-enabled;
+                                        clicked => { root.edit-queue(QueueAction.clear, -1); }
+                                    }
+                                    AppButton {
+                                        width: 94px;
+                                        text: root.editing-queue ? "Done" : "Edit queue";
+                                        primary: root.editing-queue;
+                                        enabled: root.queue.length > 0 || root.loading-sources;
+                                        clicked => { root.editing-queue = !root.editing-queue; shortcuts.focus(); }
+                                    }
                                 }
                                 Rectangle {
                                     background: #191919;
@@ -1026,6 +1105,11 @@ export component AppWindow inherits Window {
                                     ListView {
                                         for entry[i] in root.queue : QueueRow {
                                             item: entry;
+                                            active: i == root.active-row;
+                                            editable: root.editing-queue && root.can-edit;
+                                            first: i == 0;
+                                            last: i + 1 == root.queue.length;
+                                            edit(action) => { root.edit-queue(action, i); }
                                             width: parent.width;
                                             double-clicked => { root.queue-item-double-clicked(i); }
                                         }
@@ -1083,22 +1167,15 @@ export component AppWindow inherits Window {
                 }
             }
 
-            VerticalLayout {
-                spacing: 2px;
-                Text {
-                    text: root.video-view-visible
-                        ? "Space: Play/Pause  Left/Right: Seek  Ctrl+Left/Right: Track  Double click video or F: Full screen"
-                        : "Space: Play/Pause  Left/Right: Seek  Ctrl+Left/Right: Track  Double click queue or history: Replay";
-                    color: #8E8E8E;
-                    font-size: 11px;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: "Volume: icon = mute  click then Left/Right = 1%  Shift+Drag = 25% steps  Hold Ctrl = boost to 200%";
-                    color: #8E8E8E;
-                    font-size: 11px;
-                    horizontal-alignment: center;
-                }
+            Text {
+                height: 22px;
+                text: root.video-view-visible ? "Space  Play / Pause     ·     F  Full screen     ·     Esc  Back"
+                    : root.editing-queue ? "Next  Move after current track     ·     ↑ ↓  Reorder     ·     Esc  Done"
+                    : "Space  Play / Pause     ·     ← →  Seek     ·     Ctrl + ← →  Change track";
+                color: #8E8E8E;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: bottom;
             }
         }
     }

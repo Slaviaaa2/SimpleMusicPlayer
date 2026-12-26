@@ -179,15 +179,13 @@ impl AppState {
     /// Shows the current track's picture. The previous one stays until the new
     /// one is there, so changing tracks doesn't make the layout jump.
     pub(super) fn load_artwork(&mut self) {
-        let Some(source) = self.current_item().map(|item| {
+        let source = self.current_item().and_then(|item| {
             if item.is_url_source {
                 item.thumbnail_url.clone().or_else(|| youtube_thumbnail_url(&item.path))
             } else {
                 Some(item.path.clone())
             }
-        }) else {
-            return;
-        };
+        });
         let current = self.artwork.as_ref().map(|(source, _)| source);
         if source.is_some() && source.as_ref() == current {
             return;
